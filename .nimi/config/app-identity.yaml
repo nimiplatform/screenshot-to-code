@@ -1,0 +1,8 @@
+app_id: io.github.nimiplatform.screenshot-to-code
+display_name: Screenshot to Code
+version: 0.1.1
+npm_package_name: screenshot-to-code
+cargo_package_name: screenshot-to-code-shell
+native_bundle_identifier: ai.nimi.apps.io.github.nimiplatform.screenshot-to-code
+package_author: Abi Raja and Screenshot to Code contributors; Nimi adaptation contributors
+identity_role: scaffold-generated-authoring-input

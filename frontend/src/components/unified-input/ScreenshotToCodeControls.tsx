@@ -14,7 +14,7 @@ import { Stack } from "../../lib/stacks";
 interface Props {
   textPrompt: string;
   onTextPromptChange: (value: string) => void;
-  textInputRef: React.RefObject<HTMLTextAreaElement>;
+  textInputRef: React.RefObject<HTMLTextAreaElement | null>;
   onTextInputKeyDown: (event: React.KeyboardEvent<HTMLTextAreaElement>) => void;
   stack: Stack;
   setStack: (stack: Stack) => void;

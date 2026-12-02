@@ -1,5 +1,4 @@
 import { Stack } from "./lib/stacks";
-import { CodeGenerationModel } from "./lib/models";
 
 export enum EditorTheme {
   ESPRESSO = "espresso",
@@ -13,19 +12,13 @@ export enum AppTheme {
 }
 
 export interface Settings {
-  openAiApiKey: string | null;
-  openAiBaseURL: string | null;
-  replicateApiKey: string | null;
-  screenshotOneApiKey: string | null;
+  recordRuns: boolean;
   isImageGenerationEnabled: boolean;
   editorTheme: EditorTheme;
   generatedCodeConfig: Stack;
-  codeGenerationModel: CodeGenerationModel;
   selectedDesignSystemId: string | null;
   // Only relevant for hosted version
   isTermOfServiceAccepted: boolean;
-  anthropicApiKey: string | null;
-  geminiApiKey: string | null;
 }
 
 export interface DesignSystem {
@@ -58,6 +51,7 @@ export interface PromptAsset {
 }
 
 export interface PromptContent {
+  extractAssets?: boolean;
   text: string; // What the user typed (displayed in the UI)
   // Full instruction for the model when it differs from `text`
   // (e.g. includes the selected-element reference)

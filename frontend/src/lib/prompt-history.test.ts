@@ -1,5 +1,6 @@
 import {
   buildAssistantHistoryMessage,
+  buildCreateRetry,
   buildUpdateGenerationRequest,
   buildUserHistoryMessage,
   cloneVariantHistory,
@@ -204,4 +205,15 @@ describe("prompt-history helpers", () => {
     expect(request.history).toEqual([]);
     expect(request.fileState?.content).toBe("<html>imported</html>");
   });
+});
+
+test("explicitly retry a screenshot with its original instructions, references and extraction choice", () => {
+  const text = "Keep the sketch label.";
+  const first = buildUserHistoryMessage(text, ["sketch"]);
+  const retry = buildCreateRetry({
+    type:"ai_create", hash:"first", parentHash:null, dateCreated:new Date(), isCommitted:false, selectedVariantIndex:0,
+    inputs:{text,images:["data:image/png;base64,AA=="],extractAssets:false},
+    variants:[{code:"",status:"cancelled",history:[first]}],
+  }, "image");
+  expect(retry).toMatchObject({generationType:"create", prompt:{text,images:["data:image/png;base64,AA=="]}, isAssetExtractionEnabled:false, variantHistory:[first]});
 });

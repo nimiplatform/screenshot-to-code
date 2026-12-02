@@ -1,8 +1,7 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "../ui/button";
 import { ScreenRecorderState } from "../../types";
 import { blobToBase64DataUrl } from "./utils";
-import fixWebmDuration from "webm-duration-fix";
 import toast from "react-hot-toast";
 import OutputSettingsSection from "../settings/OutputSettingsSection";
 import { DesignSystemSelectorProps } from "../settings/DesignSystemSelector";
@@ -28,71 +27,83 @@ function ScreenRecorder({
   setStack,
   designSystem,
 }: Props) {
-  const [mediaStream, setMediaStream] = useState<MediaStream | null>(null);
-  const [mediaRecorder, setMediaRecorder] = useState<MediaRecorder | null>(
-    null
-  );
+  const streamRef = useRef<MediaStream | null>(null);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const mounted = useRef(false);
+  const [choosing, setChoosing] = useState(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      if (recorderRef.current?.state === 'recording') recorderRef.current.stop();
+      streamRef.current?.getTracks().forEach(track => track.stop());
+    };
+  }, []);
   const [screenRecordingDataUrl, setScreenRecordingDataUrl] = useState<
     string | null
   >(null);
 
   const startScreenRecording = async () => {
     try {
-      // Get the screen recording stream
+      if (!MediaRecorder.isTypeSupported('video/mp4')) throw new Error('This browser cannot record MP4. Upload an MP4 screen recording instead.');
+      setChoosing(true);
+      // Get only the visual reference selected by the user.
       const stream = await navigator.mediaDevices.getDisplayMedia({
         video: true,
-        audio: { echoCancellation: true },
+        audio: false,
       });
-      setMediaStream(stream);
+      if (!mounted.current) { stream.getTracks().forEach(track => track.stop()); return; }
+      streamRef.current = stream;
 
-      // TODO: Test across different browsers
-      // Create the media recorder
-      const options = { mimeType: "video/webm" };
+      const options = { mimeType: "video/mp4" };
       const mediaRecorder = new MediaRecorder(stream, options);
-      setMediaRecorder(mediaRecorder);
+      recorderRef.current = mediaRecorder;
 
       const chunks: BlobPart[] = [];
 
-      // Accumalate chunks as data is available
       mediaRecorder.ondataavailable = (e: BlobEvent) => chunks.push(e.data);
 
       // When media recorder is stopped, create a data URL
+      const stop = () => { if (mediaRecorder.state === 'recording') mediaRecorder.stop(); };
+      const timer = setTimeout(stop, 30_000);
+      stream.getVideoTracks()[0]?.addEventListener('ended', stop, { once:true });
       mediaRecorder.onstop = async () => {
-        // TODO: Do I need to fix duration if it's not a webm?
-        const completeBlob = await fixWebmDuration(
-          new Blob(chunks, {
-            type: options.mimeType,
-          })
-        );
+        clearTimeout(timer);
+        stream.getTracks().forEach(track => track.stop());
+        recorderRef.current = null;
+        streamRef.current = null;
+        if (!mounted.current) return;
+        const completeBlob = new Blob(chunks, { type: options.mimeType });
 
-        const dataUrl = await blobToBase64DataUrl(completeBlob);
-
-        setScreenRecordingDataUrl(dataUrl);
-        setScreenRecorderState(ScreenRecorderState.FINISHED);
+        try {
+          if (!completeBlob.size || completeBlob.size > 20 * 1024 * 1024) throw new Error('Record a nonempty clip under 20 MiB.');
+          const dataUrl = await blobToBase64DataUrl(completeBlob);
+          if (mounted.current) {
+            setScreenRecordingDataUrl(dataUrl);
+            setScreenRecorderState(ScreenRecorderState.FINISHED);
+          }
+        } catch (error) {
+          if (mounted.current) {
+            setScreenRecorderState(ScreenRecorderState.INITIAL);
+            toast.error(error instanceof Error ? error.message : 'Could not read the recording.');
+          }
+        }
       };
 
       // Start recording
       mediaRecorder.start();
       setScreenRecorderState(ScreenRecorderState.RECORDING);
     } catch (error) {
-      toast.error("Could not start screen recording");
-      throw error;
+      streamRef.current?.getTracks().forEach(track => track.stop());
+      if (mounted.current) toast.error(error instanceof Error ? error.message : 'Could not start screen recording');
+    } finally {
+      if (mounted.current) setChoosing(false);
     }
   };
 
   const stopScreenRecording = () => {
-    // Stop the recorder
-    if (mediaRecorder) {
-      mediaRecorder.stop();
-      setMediaRecorder(null);
-    }
-
-    // Stop the screen sharing stream
-    if (mediaStream) {
-      mediaStream.getTracks().forEach((track) => {
-        track.stop();
-      });
-    }
+    if (recorderRef.current?.state === 'recording') recorderRef.current.stop();
+    streamRef.current?.getTracks().forEach(track => track.stop());
   };
 
   const kickoffGeneration = () => {
@@ -100,14 +111,13 @@ function ScreenRecorder({
       generateCode([screenRecordingDataUrl], "video");
     } else {
       toast.error("Screen recording does not exist. Please try again.");
-      throw new Error("No screen recording data url");
     }
   };
 
   return (
     <div className="flex items-center justify-center my-3">
       {screenRecorderState === ScreenRecorderState.INITIAL && (
-        <Button onClick={startScreenRecording}>Record Screen</Button>
+        <Button disabled={choosing} onClick={startScreenRecording}>Record Screen</Button>
       )}
 
       {screenRecorderState === ScreenRecorderState.RECORDING && (

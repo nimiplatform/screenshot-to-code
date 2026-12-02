@@ -218,6 +218,8 @@ function Sidebar({
     commits[head].variants[commits[head].selectedVariantIndex].status ===
       "error";
 
+  const isSelectedVariantCancelled = selectedVariant?.status === "cancelled";
+
   // Get the error message from the selected variant
   const selectedVariantErrorMessage =
     head &&
@@ -461,6 +463,8 @@ function Sidebar({
           </div>
         )}
 
+        {isSelectedVariantCancelled && <p role="status" className="mb-3 text-sm">Generation cancelled. Your reference and instructions are available to retry.</p>}
+
         {/* Show error message when selected option has an error */}
         {isSelectedVariantError && (
           <div className="bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800 rounded-md p-3 mb-2">
@@ -497,7 +501,7 @@ function Sidebar({
 
       {/* Pinned bottom: prompt box + option selector */}
       {(appState === AppState.CODE_READY || isSelectedVariantComplete) &&
-        !isSelectedVariantError && (
+        !isSelectedVariantError && !isSelectedVariantCancelled && (
           <div
             className="shrink-0 border-t border-gray-200 bg-gray-50 dark:border-zinc-800 dark:bg-zinc-900 px-4 py-4"
             onDragEnter={() => setIsDragging(true)}

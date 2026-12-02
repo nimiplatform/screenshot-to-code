@@ -1,5 +1,6 @@
 import {
   Commit,
+  AiCreateCommit,
   VariantHistoryMessage,
 } from "../components/commits/types";
 import {
@@ -109,6 +110,18 @@ export function buildAssistantHistoryMessage(
     text: code,
     imageAssetIds: [],
     videoAssetIds: [],
+  };
+}
+
+export function buildCreateRetry(commit: AiCreateCommit, inputMode: GenerationRequest["inputMode"]): GenerationRequest {
+  // A create version's first message holds the registered screenshot/recording IDs.
+  const first = commit.variants[0].history[0];
+  return {
+    generationType: "create",
+    inputMode,
+    prompt: commit.inputs,
+    isAssetExtractionEnabled: commit.inputs.extractAssets ?? inputMode === "image",
+    variantHistory: first ? cloneVariantHistory([first]) : [],
   };
 }
 

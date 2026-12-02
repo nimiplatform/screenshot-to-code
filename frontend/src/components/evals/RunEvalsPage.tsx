@@ -1,737 +1,167 @@
-import { useState, useEffect, useCallback, useRef } from "react";
-import { Button } from "../ui/button";
-import { Progress } from "../ui/progress";
-import { HTTP_BACKEND_URL } from "../../config";
-import { BsCheckLg, BsChevronDown, BsChevronRight } from "react-icons/bs";
-import InputFileSelector from "./InputFileSelector";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Link } from "react-router-dom";
+import type { NimiAppScope } from "@nimiplatform/kit/auth/app";
+import type { NimiAIConfigRecord } from "@nimiplatform/sdk/ai";
+import { planEvalTasks, runEvalTask, type EvalTask } from "../../lib/run-evaluation";
+import { Stack, STACK_DESCRIPTIONS } from "../../lib/stacks";
+import { evaluationData, importEvalInputs, type EvalInput, type EvalSet, type EvalSession } from "../../lib/evaluations";
 import EvalNavigation from "./EvalNavigation";
+import { Button } from "../ui/button";
 
-interface ModelResponse {
-  models: string[];
-  stacks: string[];
-}
+const panel = "space-y-3 rounded-xl border border-zinc-700 p-4";
+const field = "rounded border border-zinc-600 bg-zinc-900 px-2 py-1";
+type FailedTask = EvalTask & { error: string };
+function problem(error: unknown) { return error instanceof Error ? error.message : String(error); }
 
-interface EvalProgressEvent {
-  type: "start" | "model_start" | "task_complete" | "complete" | "error";
-  message?: string;
-  model?: string;
-  model_index?: number;
-  total_models?: number;
-  completed_tasks?: number;
-  total_tasks?: number;
-  global_completed_tasks?: number;
-  global_total_tasks?: number;
-  input_file?: string;
-  success?: boolean;
-  error?: string;
-  output_files?: string[];
-  diff_mode?: boolean;
-  total_skipped_existing?: number;
-  model_tasks?: number;
-  model_skipped_existing?: number;
-}
-
-interface FailedTask {
-  model: string;
-  inputFile: string;
-  error: string;
-}
-
-interface EvalSetSummary {
-  name: string;
-  display_name: string;
-  image_count: number;
-}
-
-interface EvalSetImage {
-  filename: string;
-}
-
-interface ActiveEvalSession {
-  session_id: string;
-  name: string;
-  eval_set: string;
-}
-
-function RunEvalsPage() {
-  const faviconFlashIntervalRef = useRef<number | null>(null);
-  const [isRunning, setIsRunning] = useState(false);
-  const [models, setModels] = useState<string[]>([]);
-  const [stacks, setStacks] = useState<string[]>([]);
-  const [selectedModels, setSelectedModels] = useState<string[]>([]);
-  const [selectedStack, setSelectedStack] = useState<string>("html_tailwind");
-  const [diffMode, setDiffMode] = useState(true);
-  const [selectedFiles, setSelectedFiles] = useState<string[]>([]);
-  const [inputSource, setInputSource] = useState<"legacy" | "set">("legacy");
-  const [evalSets, setEvalSets] = useState<EvalSetSummary[]>([]);
-  const [selectedSet, setSelectedSet] = useState("");
-  const [setImages, setSetImages] = useState<EvalSetImage[]>([]);
-  const [selectedSetFiles, setSelectedSetFiles] = useState<string[]>([]);
-  const [activeSession, setActiveSession] = useState<ActiveEvalSession | null>(
-    null
-  );
-  const [showPaths, setShowPaths] = useState<boolean>(false);
-  const [completedTasks, setCompletedTasks] = useState(0);
-  const [totalTasks, setTotalTasks] = useState(0);
-  const [currentModel, setCurrentModel] = useState<string>("");
-  const [statusMessage, setStatusMessage] = useState<string>("Idle");
-  const [lastProcessedFile, setLastProcessedFile] = useState<string>("");
-  const [failedTasks, setFailedTasks] = useState(0);
-  const [failedTaskDetails, setFailedTaskDetails] = useState<FailedTask[]>([]);
-  const [skippedExistingTasks, setSkippedExistingTasks] = useState(0);
-
+export default function RunEvalsPage({scope}:{scope:NimiAppScope|null}) {
+  const data = useMemo(() => scope && evaluationData(scope),[scope]);
+  const [sets, setSets] = useState<EvalSet[]>([]);
+  const [setId, chooseSet] = useState("");
+  const [rows, setRows] = useState<EvalInput[]>([]);
+  const [selectedFiles, selectFiles] = useState<string[]>([]);
+  const [configs, setConfigs] = useState<NimiAIConfigRecord[]>([]);
+  const [selectedRefs, selectRefs] = useState<string[]>([]);
+  const [activeSession, setActiveSession] = useState<EvalSession|null>(null);
+  const [stack,setStack] = useState(Stack.HTML_TAILWIND);
+  const [diff,setDiff] = useState(true);
+  const [record,setRecord] = useState(false);
+  const [imageTools,setImageTools] = useState(true);
+  const [draftRows,setDraftRows] = useState<EvalInput[]>([]);
+  const [setName,changeSetName] = useState("");
+  const [brief,setBrief] = useState("");
+  const [busy,setBusy] = useState(false);
+  const [running,setRunning] = useState(false);
+  const [status,setStatus] = useState("");
+  const [failures,setFailures] = useState<FailedTask[]>([]);
+  const [error,setError] = useState("");
+  const [tick,reload] = useState(0);
+  const controller = useRef<AbortController|null>(null);
+  const selectedSet = sets.find(s => s.id === setId);
+  const mismatched = activeSession && activeSession.setId !== setId;
   useEffect(() => {
-    const fetchModels = async () => {
-      const response = await fetch(`${HTTP_BACKEND_URL}/models`);
-      const data: ModelResponse = await response.json();
-      setModels(data.models);
-      setStacks(data.stacks);
-    };
-    fetchModels();
-  }, []);
-
+    if (!scope || !data) return;
+    let live = true;
+    Promise.all([data.sets.list(), data.listSessions(), scope.client.aiConfig.get({includeRecords:true})])
+      .then(([loaded,sessions,snapshot]) => {
+        if (!live || scope.signal.aborted) return;
+        const active = sessions.find(s => s.is_active) ?? null;
+        setSets(loaded); setActiveSession(active);
+        chooseSet(prev => loaded.some(s => s.id === prev) ? prev : active?.setId ?? loaded[0]?.id ?? "");
+        const records = [snapshot.record,...(snapshot.records ?? []).filter(r => r.configRef !== snapshot.record?.configRef)].filter(r => r !== undefined);
+        setConfigs(records);
+        selectRefs(prev => prev.length ? prev.filter(id => records.some(r => r.configRef === id)) : records.slice(0,1).map(r => r.configRef));
+        setError("");
+      }).catch(err => { if (live) setError(problem(err)); });
+    return () => { live=false; };
+  }, [scope,data,tick]);
   useEffect(() => {
-    const fetchEvalSets = async () => {
-      try {
-        const response = await fetch(`${HTTP_BACKEND_URL}/eval-sets`);
-        const data: EvalSetSummary[] = await response.json();
-        setEvalSets(data);
-        if (data.length > 0) {
-          setSelectedSet((current) => current || data[0].name);
-        }
-      } catch (error) {
-        console.error("Error fetching eval sets", error);
-      }
-    };
-    fetchEvalSets();
-  }, []);
+    let live = true;
+    if (data && setId) {
+      data.readRows(setId).then(items => {
+        if (live) {setRows(items);selectFiles(items.map(r => r.filename));}
+      }).catch(err => {if(live){setRows([]); selectFiles([]); setError(problem(err));}});
+    } else if (data) {setRows([]);selectFiles([]);}
+    return () => {live=false;};
+  },[data,setId]);
+  useEffect(() => () => controller.current?.abort(), []);
+  const selectSet = (id:string) => {chooseSet(id);setRows([]);selectFiles([]);setFailures([]);setStatus("");};
 
-  const refreshActiveSession = useCallback(async () => {
+  async function saveSet() {
+    if (!scope || !data) return;
+    setBusy(true);setError("");
     try {
-      const response = await fetch(`${HTTP_BACKEND_URL}/eval-sessions/active`);
-      setActiveSession(await response.json());
-    } catch (error) {
-      console.error("Error fetching active session", error);
-    }
-  }, []);
+      const inputs = draftRows.length ? draftRows : [{id:crypto.randomUUID(), filename:"brief", title:setName.trim(),
+        brief:brief.trim(), tests:"", image_url:null, sha256:null}];
+      const set = await data.saveSet(setName, inputs);scope.signal.throwIfAborted();
+      setSets(prev => [...prev,set]);selectSet(set.id);setDraftRows([]);changeSetName("");setBrief("");setStatus("Input set saved.");
+    } catch (err) {setError(problem(err));} finally {setBusy(false);}
+  }
+  async function startSession() {
+    if (!data || !selectedSet) return;
+    setBusy(true);
+    try {setActiveSession(await data.createSession(selectedSet));setFailures([]);setError("");}
+    catch (err) { setError(problem(err)); } finally {setBusy(false);}
+  }
 
-  useEffect(() => {
-    if (inputSource === "set") refreshActiveSession();
-  }, [inputSource, refreshActiveSession]);
-
-  useEffect(() => {
-    if (inputSource !== "set" || !selectedSet) return;
-    const fetchSetImages = async () => {
-      try {
-        const response = await fetch(
-          `${HTTP_BACKEND_URL}/eval-sets/${encodeURIComponent(selectedSet)}`
-        );
-        if (!response.ok) throw new Error("Request failed");
-        const data = await response.json();
-        const items: EvalSetImage[] =
-          data.kind === "text"
-            ? data.briefs.map((b: { id: string }) => ({ filename: b.id }))
-            : data.images;
-        setSetImages(items);
-        setSelectedSetFiles(items.map((item) => item.filename));
-      } catch (error) {
-        console.error("Error fetching set images", error);
-        setSetImages([]);
-        setSelectedSetFiles([]);
-      }
-    };
-    fetchSetImages();
-  }, [inputSource, selectedSet]);
-
-  useEffect(() => {
-    return () => {
-      document.title = "Screenshot to Code";
-      if (faviconFlashIntervalRef.current !== null) {
-        window.clearInterval(faviconFlashIntervalRef.current);
-      }
-    };
-  }, []);
-
-  const setFavicon = (href: string) => {
-    const faviconEl = document.querySelector(
-      "link[rel='icon']"
-    ) as HTMLLinkElement | null;
-    if (faviconEl) {
-      faviconEl.href = href;
-    }
-  };
-
-  const stopFaviconFlash = () => {
-    if (faviconFlashIntervalRef.current !== null) {
-      window.clearInterval(faviconFlashIntervalRef.current);
-      faviconFlashIntervalRef.current = null;
-    }
-    setFavicon("/favicon/main.png");
-    window.removeEventListener("visibilitychange", stopWhenTabIsVisible);
-    window.removeEventListener("focus", stopWhenTabIsVisible);
-  };
-
-  const stopWhenTabIsVisible = () => {
-    if (document.visibilityState === "visible" && document.hasFocus()) {
-      stopFaviconFlash();
-    }
-  };
-
-  const flashFaviconOnComplete = () => {
-    stopFaviconFlash();
-    let useAlertIcon = false;
-    faviconFlashIntervalRef.current = window.setInterval(() => {
-      setFavicon(useAlertIcon ? "/favicon/coding.png" : "/favicon/main.png");
-      useAlertIcon = !useAlertIcon;
-    }, 450);
-    window.addEventListener("visibilitychange", stopWhenTabIsVisible);
-    window.addEventListener("focus", stopWhenTabIsVisible);
-  };
-
-  const runEvals = async (filesToRun?: string[]) => {
-    const updateRunningTitle = (completed: number, total: number) => {
-      if (total <= 0) {
-        document.title = "Running Evals...";
-        return;
-      }
-      const percent = Math.round((completed / total) * 100);
-      document.title = `(${percent}%) Running Evals...`;
-    };
-
+  const run = useCallback(async (retry?: FailedTask[]) => {
+    if (!scope || !data || !selectedSet || controller.current) return;
+    const abort = new AbortController();
+    const signal = AbortSignal.any([scope.signal,abort.signal]);
+    controller.current=abort;setRunning(true);setError("");setFailures([]);
+    let saved=0, failed=0, unknown=0;
     try {
-      setIsRunning(true);
-      document.title = "Running Evals...";
-      setCompletedTasks(0);
-      setTotalTasks(0);
-      setCurrentModel("");
-      setStatusMessage("Preparing evaluation run...");
-      setLastProcessedFile("");
-      setFailedTasks(0);
-      setFailedTaskDetails([]);
-      setSkippedExistingTasks(0);
-      stopFaviconFlash();
-
-      const isSetRun = inputSource === "set" && selectedSet;
-      const runFiles =
-        filesToRun ??
-        (isSetRun
-          ? // Whole set = empty list so the backend resolves every image.
-            selectedSetFiles.length === setImages.length
-            ? []
-            : selectedSetFiles
-          : selectedFiles);
-
-      const response = await fetch(`${HTTP_BACKEND_URL}/run_evals_stream`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          models: selectedModels,
-          stack: selectedStack,
-          files: runFiles,
-          diff_mode: diffMode,
-          set_name: isSetRun ? selectedSet : null,
-        }),
-      });
-
-      if (!response.ok) {
-        throw new Error("Failed to run evals");
-      }
-
-      if (!response.body) {
-        throw new Error("No progress stream available");
-      }
-
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let bufferedText = "";
-
-      let streamDone = false;
-      while (!streamDone) {
-        const { value, done } = await reader.read();
-        if (done) {
-          streamDone = true;
-          continue;
-        }
-
-        bufferedText += decoder.decode(value, { stream: true });
-        const lines = bufferedText.split("\n");
-        bufferedText = lines.pop() ?? "";
-
-        for (const line of lines) {
-          if (!line.trim()) continue;
-
-          const event = JSON.parse(line) as EvalProgressEvent;
-
-          if (event.type === "start") {
-            const eventTotalTasks = event.total_tasks ?? 0;
-            setTotalTasks(eventTotalTasks);
-            setSkippedExistingTasks(event.total_skipped_existing ?? 0);
-            setStatusMessage(
-              event.diff_mode
-                ? `Starting diff run (${event.total_skipped_existing ?? 0} existing outputs skipped)...`
-                : "Starting evaluation run..."
-            );
-            updateRunningTitle(0, eventTotalTasks);
-          } else if (event.type === "model_start") {
-            if (event.model) setCurrentModel(event.model);
-            setStatusMessage(
-              `Running model ${event.model_index ?? 1}/${event.total_models ?? selectedModels.length}: ${event.model ?? "Unknown"}${
-                diffMode && (event.model_skipped_existing ?? 0) > 0
-                  ? ` (${event.model_skipped_existing} skipped)`
-                  : ""
-              }`
-            );
-          } else if (event.type === "task_complete") {
-            const globalCompleted = event.global_completed_tasks ?? 0;
-            const globalTotal = event.global_total_tasks ?? totalTasks;
-            setCompletedTasks(globalCompleted);
-            if (event.input_file) setLastProcessedFile(event.input_file);
-            if (event.success === false) {
-              setFailedTasks((prev) => prev + 1);
-              setFailedTaskDetails((prev) => [
-                ...prev,
-                {
-                  model: event.model ?? "unknown",
-                  inputFile: event.input_file ?? "unknown",
-                  error: event.error ?? "Unknown error",
-                },
-              ]);
-            }
-            setStatusMessage(
-              event.success === false
-                ? `Failed: ${event.input_file ?? "unknown file"}`
-                : `Processed: ${event.input_file ?? "unknown file"}`
-            );
-            updateRunningTitle(globalCompleted, globalTotal);
-          } else if (event.type === "complete") {
-            const finalCompleted = event.completed_tasks ?? completedTasks;
-            const finalTotal = event.total_tasks ?? totalTasks;
-            setCompletedTasks(finalCompleted);
-            setTotalTasks(finalTotal);
-            setStatusMessage("Evaluation run complete");
-            console.log("Generated files:", event.output_files ?? []);
-            updateRunningTitle(finalCompleted, finalTotal);
-          } else if (event.type === "error") {
-            throw new Error(event.message ?? "Eval run failed");
-          }
+      const sessions = await data.listSessions();
+      const session = sessions.find(s => s.is_active) ?? await data.createSession(selectedSet);
+      if (session.setId !== selectedSet.id) throw new Error("Start a session for this set before running.");
+      setActiveSession(session);
+      const history = diff && !retry ? await data.results.list() : [];
+      const tasks: EvalTask[] = retry ?? configs.filter(c => selectedRefs.includes(c.configRef))
+        .flatMap(config => rows.filter(r => selectedFiles.includes(r.filename)).map(input => ({config,input})));
+      const plan = planEvalTasks(tasks,session.session_id,stack,history);
+      const batchId = crypto.randomUUID();
+      for (const {config,input} of plan.pending) {
+        signal.throwIfAborted();
+        setStatus(`${saved+failed+unknown+1}/${plan.pending.length} · ${config.name} · ${input.filename}`);
+        const result = await runEvalTask(scope,signal,data.results,{config,input},{
+          session,stack,batchId,recordDiagnostics:record,imageTools,
+          onJournalError:reason => setError(`Run details could not be saved: ${reason}`),
+        });
+        if (result.status === "completed") saved++;
+        else if (result.status === "failed" || result.status === "unconfirmed") {
+          if (result.status === "unconfirmed") unknown++; else failed++; setFailures(prev => [...prev,{config,input,error:result.error ?? "Generation failed."}]);
         }
       }
+      signal.throwIfAborted();
+      setStatus(`Finished · ${saved} completed · ${failed} failed · ${unknown} unconfirmed · ${plan.completed} completed outputs skipped · ${plan.unconfirmed} prior unsuccessful or unconfirmed attempts held for review.`);
+    } catch (err) {
+      if (signal.aborted) setStatus(`Stopped · ${saved} completed. Review the session before starting another run.`);
+      else {setStatus("Batch stopped.");setError(problem(err));}
+    } finally {controller.current=null;setRunning(false);}
+  },[scope,data,selectedSet,diff,configs,selectedRefs,rows,selectedFiles,stack,record,imageTools]);
 
-      document.title = "✓ Evals Complete";
-      flashFaviconOnComplete();
-    } catch (error) {
-      console.error("Error running evals:", error);
-      document.title = "❌ Eval Error";
-      setStatusMessage("Evaluation run failed");
-      flashFaviconOnComplete();
-      setTimeout(() => {
-        document.title = "Screenshot to Code";
-      }, 5000);
-    } finally {
-      setIsRunning(false);
-    }
-  };
-
-  const handleModelToggle = (model: string) => {
-    setSelectedModels((prev) => {
-      if (prev.includes(model)) {
-        return prev.filter((m) => m !== model);
-      }
-      return [...prev, model];
-    });
-  };
-
-  const handleSelectAll = () => {
-    setSelectedModels(models);
-  };
-
-  const handleFilesSelected = useCallback((files: string[]) => {
-    setSelectedFiles(files);
-  }, []);
-
-  // Format model list for display in the summary
-  const formatModelList = () => {
-    if (selectedModels.length === 0) return "None";
-    if (selectedModels.length === 1) return selectedModels[0];
-    if (selectedModels.length <= 2) return selectedModels.join(", ");
-    return `${selectedModels.slice(0, 2).join(", ")} +${selectedModels.length - 2} more`;
-  };
-
-  const canRunEvals =
-    selectedModels.length > 0 &&
-    (inputSource === "set"
-      ? Boolean(selectedSet) && selectedSetFiles.length > 0
-      : selectedFiles.length > 0);
-  const sessionSetMismatch =
-    inputSource === "set" &&
-    activeSession !== null &&
-    Boolean(selectedSet) &&
-    activeSession.eval_set !== selectedSet;
-
-  const startSessionForSelectedSet = async () => {
-    try {
-      const response = await fetch(`${HTTP_BACKEND_URL}/eval-sessions`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ eval_set: selectedSet }),
-      });
-      if (!response.ok) throw new Error("Request failed");
-      await refreshActiveSession();
-    } catch (error) {
-      console.error("Error starting session", error);
-    }
-  };
-  const failedFilesForRerun = Array.from(
-    new Set(failedTaskDetails.map((task) => task.inputFile).filter(Boolean))
-  );
-  const canRerunFailures =
-    !isRunning &&
-    selectedModels.length > 0 &&
-    failedFilesForRerun.length > 0;
-  const progressPercent = totalTasks > 0 ? (completedTasks / totalTasks) * 100 : 0;
-
-  return (
-    <div>
-      <EvalNavigation />
-      
-      <div className="container mx-auto px-4 py-6">
-        {/* Unified Header with Configuration Summary */}
-        <div className="mb-6 bg-white rounded-lg border border-gray-200 shadow-sm p-4 max-w-5xl mx-auto">
-          <div className="flex flex-col gap-4">
-            <div className="flex flex-wrap justify-between items-center">
-              <h1 className="text-2xl font-bold">Run Evaluations</h1>
-              
-              <Button
-                onClick={() => void runEvals()}
-                disabled={isRunning || !canRunEvals}
-                className={`min-w-[120px] ${isRunning ? "bg-blue-400" : "bg-blue-600 hover:bg-blue-700"}`}
-              >
-                {isRunning ? "Running..." : "Run Evals"}
-              </Button>
-            </div>
-
-            {diffMode && (
-              <div className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
-                Diff mode enabled: only input files missing outputs in today's model folders will run. Existing outputs are skipped and never overwritten.
-              </div>
-            )}
-            
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 border-t border-gray-100 pt-3">
-              <div className="flex flex-col">
-                <span className="text-sm font-medium text-gray-700">Models</span>
-                <span className="text-sm text-gray-600 font-mono">{formatModelList()}</span>
-              </div>
-              
-              <div className="flex flex-col">
-                <span className="text-sm font-medium text-gray-700">Stack</span>
-                <span className="text-sm text-gray-600 font-mono">{selectedStack}</span>
-              </div>
-              
-              <div className="flex flex-col">
-                <span className="text-sm font-medium text-gray-700">Input Files</span>
-                <span className="text-sm text-gray-600">{selectedFiles.length} selected</span>
-              </div>
-            </div>
-            
-            <div 
-              className="flex items-center gap-1 text-xs text-gray-600 cursor-pointer mt-1 hover:bg-gray-50 inline-block rounded px-2 py-1"
-              onClick={() => setShowPaths(!showPaths)}
-            >
-              {showPaths ? <BsChevronDown size={12} /> : <BsChevronRight size={12} />}
-              <span className="font-medium">Paths</span>
-            </div>
-            
-            {showPaths && (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs text-gray-600 mt-2 bg-gray-50 p-2 rounded-md">
-                <div>
-                  <span className="font-medium">Input path:</span>
-                  <code className="ml-2 bg-gray-100 px-2 py-0.5 rounded">
-                    backend/evals_data/inputs
-                  </code>
-                </div>
-                <div>
-                  <span className="font-medium">Output path:</span>
-                  <code className="ml-2 bg-gray-100 px-2 py-0.5 rounded">
-                    backend/evals_data/results
-                  </code>
-                </div>
-              </div>
-            )}
-
-            {(isRunning || totalTasks > 0) && (
-              <div className="border-t border-gray-100 pt-3">
-                <div className="flex items-center justify-between text-sm mb-2">
-                  <span className="font-medium text-gray-700">{statusMessage}</span>
-                  <span className="text-gray-600">
-                    {completedTasks} / {totalTasks || "?"} tasks
-                  </span>
-                </div>
-                <Progress value={progressPercent} className="h-2 mb-2" />
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-2 text-xs text-gray-600">
-                  <span>
-                    Current model:{" "}
-                    <span className="font-mono">{currentModel || "-"}</span>
-                  </span>
-                  <span>
-                    Failures: <span className="font-medium">{failedTasks}</span>
-                  </span>
-                  <span className="truncate" title={lastProcessedFile}>
-                    Last file:{" "}
-                    <span className="font-mono">{lastProcessedFile || "-"}</span>
-                  </span>
-                </div>
-                {diffMode && (
-                  <div className="mt-2 text-xs text-emerald-700">
-                    Existing outputs skipped:{" "}
-                    <span className="font-medium">{skippedExistingTasks}</span>
-                  </div>
-                )}
-                {failedTaskDetails.length > 0 && (
-                  <div className="mt-3 border-t border-gray-100 pt-3">
-                    <div className="flex items-center justify-between mb-2">
-                      <span className="text-sm font-medium text-red-700">
-                        Failures ({failedTaskDetails.length})
-                      </span>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        disabled={!canRerunFailures}
-                        onClick={() => void runEvals(failedFilesForRerun)}
-                        className="h-7 px-2 text-xs"
-                      >
-                        Re-run failures
-                      </Button>
-                    </div>
-                    <div className="max-h-40 overflow-y-auto rounded-md border border-red-100 bg-red-50/40">
-                      <ul className="divide-y divide-red-100">
-                        {failedTaskDetails.map((task, index) => (
-                          <li key={`${task.model}-${task.inputFile}-${index}`} className="px-3 py-2 text-xs">
-                            <div className="font-medium text-red-800">
-                              {task.inputFile}
-                            </div>
-                            <div className="text-red-700">
-                              Model: <span className="font-mono">{task.model}</span>
-                            </div>
-                            <div className="text-red-700 break-words">
-                              Error: {task.error}
-                            </div>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Selection Controls */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 max-w-5xl mx-auto">
-          {/* Model Selection Section */}
-          <div className="bg-white rounded-lg border border-gray-200 shadow-sm">
-            <div className="border-b border-gray-200 px-4 py-3 bg-gray-50 rounded-t-lg">
-              <h2 className="font-medium">Select Models</h2>
-            </div>
-            <div className="p-3">
-              <div className="border rounded-md max-h-[300px] overflow-y-auto">
-                <div className="grid grid-cols-1 divide-y divide-gray-100">
-                  {models.map((model) => (
-                    <div
-                      key={model}
-                      className={`flex items-center justify-between px-3 py-2 cursor-pointer hover:bg-gray-50 ${
-                        selectedModels.includes(model)
-                          ? "bg-blue-50"
-                          : ""
-                      }`}
-                      onClick={() => handleModelToggle(model)}
-                    >
-                      <span className="text-sm truncate" title={model}>{model}</span>
-                      {selectedModels.includes(model) ? (
-                        <BsCheckLg className="h-3.5 w-3.5 text-blue-500 flex-shrink-0" />
-                      ) : (
-                        <div className="h-3.5 w-3.5 border rounded-sm flex-shrink-0" />
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </div>
-              <div className="flex justify-between mt-2 text-xs">
-                <p className="text-gray-500">
-                  Selected: {selectedModels.length} / {models.length}
-                </p>
-                <div className="space-x-2">
-                  {selectedModels.length < models.length && (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={handleSelectAll}
-                      className="text-xs h-6 px-2 text-gray-500 hover:text-gray-700"
-                    >
-                      Select all
-                    </Button>
-                  )}
-                  {selectedModels.length > 0 && (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => setSelectedModels([])}
-                      className="text-xs h-6 px-2 text-gray-500 hover:text-gray-700"
-                    >
-                      Clear
-                    </Button>
-                  )}
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* Stack Selection Section */}
-          <div className="bg-white rounded-lg border border-gray-200 shadow-sm">
-            <div className="border-b border-gray-200 px-4 py-3 bg-gray-50 rounded-t-lg">
-              <h2 className="font-medium">Select Stack</h2>
-            </div>
-            <div className="p-3">
-              <select
-                value={selectedStack}
-                onChange={(e) => setSelectedStack(e.target.value)}
-                className="w-full py-2 px-3 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500"
-              >
-                {stacks.map((stack) => (
-                  <option key={stack} value={stack}>
-                    {stack}
-                  </option>
-                ))}
-              </select>
-              <label className="mt-3 flex items-center gap-2 text-sm text-gray-700 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={diffMode}
-                  onChange={(e) => setDiffMode(e.target.checked)}
-                  className="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
-                />
-                <span>Diff mode (only run missing outputs, no overwrite)</span>
-              </label>
-            </div>
-          </div>
-
-          {/* Input Files Section */}
-          <div className="bg-white rounded-lg border border-gray-200 shadow-sm lg:col-span-1 md:col-span-2">
-            <div className="border-b border-gray-200 px-4 py-3 bg-gray-50 rounded-t-lg flex items-center justify-between">
-              <h2 className="font-medium">Select Input Files</h2>
-              <div className="flex rounded-md border border-gray-300 overflow-hidden text-xs">
-                {(
-                  [
-                    ["legacy", "Legacy inputs"],
-                    ["set", "Eval set"],
-                  ] as const
-                ).map(([source, label]) => (
-                  <button
-                    key={source}
-                    onClick={() => setInputSource(source)}
-                    className={`px-2.5 py-1 transition-colors ${
-                      inputSource === source
-                        ? "bg-blue-600 text-white"
-                        : "bg-white text-gray-600 hover:bg-gray-100"
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </div>
-            <div className="p-3">
-              {inputSource === "legacy" ? (
-                <InputFileSelector onFilesSelected={handleFilesSelected} />
-              ) : (
-                <div className="flex flex-col gap-3">
-                  <select
-                    value={selectedSet}
-                    onChange={(e) => setSelectedSet(e.target.value)}
-                    className="w-full py-2 px-3 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500"
-                  >
-                    {evalSets.length === 0 && (
-                      <option value="">No eval sets found</option>
-                    )}
-                    {evalSets.map((set) => (
-                      <option key={set.name} value={set.name}>
-                        {set.display_name} ({set.image_count} images)
-                      </option>
-                    ))}
-                  </select>
-
-                  {sessionSetMismatch && activeSession && (
-                    <div className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-                      Active session "{activeSession.name}" is pinned to set "
-                      {activeSession.eval_set}".{" "}
-                      <button
-                        onClick={() => void startSessionForSelectedSet()}
-                        className="font-medium underline hover:text-amber-900"
-                      >
-                        Start a new session for "{selectedSet}"
-                      </button>{" "}
-                      before running.
-                    </div>
-                  )}
-                  {!sessionSetMismatch && inputSource === "set" && (
-                    <div className="rounded-md border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-800">
-                      {activeSession
-                        ? `Runs will attach to session "${activeSession.name}" (set "${activeSession.eval_set}").`
-                        : "No active session — one will be created automatically."}
-                    </div>
-                  )}
-
-                  <div className="border rounded-md max-h-[220px] overflow-y-auto">
-                    <div className="grid grid-cols-1 divide-y divide-gray-100">
-                      {setImages.map((image) => {
-                        const checked = selectedSetFiles.includes(
-                          image.filename
-                        );
-                        return (
-                          <div
-                            key={image.filename}
-                            className={`flex items-center justify-between px-3 py-1.5 cursor-pointer hover:bg-gray-50 ${
-                              checked ? "bg-blue-50" : ""
-                            }`}
-                            onClick={() =>
-                              setSelectedSetFiles((previous) =>
-                                checked
-                                  ? previous.filter(
-                                      (f) => f !== image.filename
-                                    )
-                                  : [...previous, image.filename]
-                              )
-                            }
-                          >
-                            <span
-                              className="text-sm truncate"
-                              title={image.filename}
-                            >
-                              {image.filename}
-                            </span>
-                            {checked ? (
-                              <BsCheckLg className="h-3.5 w-3.5 text-blue-500 flex-shrink-0" />
-                            ) : (
-                              <div className="h-3.5 w-3.5 border rounded-sm flex-shrink-0" />
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                  <p className="text-xs text-gray-500">
-                    Selected: {selectedSetFiles.length} / {setImages.length}
-                  </p>
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
+  const canRun = scope && selectedSet && !mismatched && selectedFiles.length && selectedRefs.length && !busy;
+  return <div className="min-h-full bg-zinc-950 text-zinc-100"><EvalNavigation/>
+    <main className="mx-auto max-w-4xl space-y-4 p-5"><h1 className="text-2xl font-semibold">Run Evaluations</h1>
+    {!scope && <p role="status">Reconnect to read inputs or run evaluations.</p>}
+    {error && <p role="alert" className="text-amber-300">{error}</p>}
+    <fieldset disabled={running || busy || !scope} className={panel}><legend>Input set</legend>
+      <label className="flex items-center gap-3">Saved set <select className={field} value={setId} onChange={e => selectSet(e.target.value)}>
+        {!sets.length && <option value="">No saved sets</option>}{sets.map(s => <option key={s.id} value={s.id}>{s.name} ({s.filenames.length})</option>)}
+      </select></label>
+      <details open={!sets.length || undefined}><summary>Import screenshots or text briefs</summary>
+        <div className="mt-3 grid gap-3">
+          <label>Choose screenshots or an upstream briefs.json file
+            <input className="block" type="file" multiple accept="image/png,image/jpeg,image/webp,image/gif,.json" onChange={async e => {
+              const files = Array.from(e.target.files ?? []);e.target.value="";if (!files.length) return;
+              setBusy(true);setError("");try {const values=await importEvalInputs(files);setDraftRows(values.rows);changeSetName(values.name);setBrief("");}
+              catch(err) { setError(problem(err)); } finally {setBusy(false);}
+            }}/></label>
+          {draftRows.length ? <p>{draftRows.length} input(s) ready · <button type="button" onClick={() => setDraftRows([])}>Clear selection</button></p> :
+            <label>Or write a brief <textarea className={field+" block w-full"} value={brief} onChange={e => setBrief(e.target.value)} /></label>}
+          <label>Set name <input className={field} value={setName} onChange={e => changeSetName(e.target.value)}/></label>
+          <Button onClick={saveSet} disabled={!setName.trim() || (!draftRows.length && !brief.trim())}>Save input set</Button>
+        </div></details>
+      {rows.length > 0 && <div><div className="flex gap-3"><strong>Inputs</strong><button onClick={() => selectFiles(rows.map(r => r.filename))}>Select all</button><button onClick={() => selectFiles([])}>Clear</button></div>
+        <div className="max-h-48 overflow-auto">{rows.map(row => <label key={row.id} className="block"><input type="checkbox" checked={selectedFiles.includes(row.filename)} onChange={e => selectFiles(prev => e.target.checked ? [...prev,row.filename] : prev.filter(n => n!==row.filename))}/> {row.filename}</label>)}</div></div>}
+      {activeSession && <p>Active session · {activeSession.name}</p>}
+      {mismatched && <Button onClick={startSession}>Start session for this set</Button>}
+    </fieldset>
+    <fieldset className={panel} disabled={!scope || running || busy}><legend>Models and output</legend>
+      <div className="flex gap-3"><strong>Model configurations</strong><button onClick={() => reload(t => t+1)}>Refresh</button></div>
+      {!configs.length && <p>Save a model configuration in editor Settings.</p>}
+      {configs.map(c => <label className="block" key={c.configRef}><input type="checkbox" checked={selectedRefs.includes(c.configRef)} onChange={e => selectRefs(refs => e.target.checked ? [...refs,c.configRef] : refs.filter(r => r!==c.configRef))}/> {c.name}</label>)}
+      <label>Stack <select className={field} value={stack} onChange={e => {setStack(e.target.value as Stack);setFailures([]);}}>
+        {Object.values(Stack).map(s => <option key={s} value={s}>{STACK_DESCRIPTIONS[s].components.join(" + ")}</option>)}</select></label>
+      <label className="block"><input type="checkbox" checked={diff} onChange={e => setDiff(e.target.checked)}/> Run only new inputs for this session, stack and configuration revision</label>
+      {!diff && <p className="text-amber-300">All selected inputs will run again, including previously dispatched requests whose outcome is unknown.</p>}
+      <label className="block"><input type="checkbox" checked={imageTools} onChange={e => setImageTools(e.target.checked)}/> Allow configured image generation and editing tools</label>
+      <label className="block"><input type="checkbox" checked={record} onChange={e => setRecord(e.target.checked)}/> Save detailed model requests and tool activity in Agent Runs</label>
+    </fieldset>
+    <p>Each selected model runs once per selected input. Model use may incur charges. Outputs and attempt status are saved in App storage.</p>
+    {running ? <Button onClick={() => controller.current?.abort()}>Stop batch</Button> : <Button disabled={!canRun} onClick={() => void run()}>Run Evals</Button>}
+    {status && <p role="status">{status} <Link className="underline" to="/evals/sessions">View sessions</Link></p>}
+    {failures.length>0 && <section className={panel}><h2>Requests to review</h2>{failures.map(({config,input,error}) => <p key={config.configRef+input.id}>{config.name} · {input.filename} · {error}</p>)}
+      <p>A timed-out request may still incur charges. Running these requests again starts new model work.</p>
+      <Button disabled={!canRun || running} onClick={() => void run(failures)}>Run these requests again</Button></section>}
+    </main></div>;
 }
-
-export default RunEvalsPage;

@@ -1,6 +1,8 @@
 import { create } from "zustand";
 import { AppState } from "../types";
 
+interface PreviewSelection { tagName: string; outerHTML: string; context: string }
+
 // Store for app-wide state
 interface AppStore {
   appState: AppState;
@@ -18,8 +20,8 @@ interface AppStore {
   toggleInSelectAndEditMode: () => void;
   disableInSelectAndEditMode: () => void;
 
-  selectedElement: HTMLElement | null;
-  setSelectedElement: (element: HTMLElement | null) => void;
+  selectedElement: PreviewSelection | null;
+  setSelectedElement: (element: PreviewSelection | null) => void;
   clearSelectedElement: () => void;
 }
 
@@ -50,7 +52,6 @@ export const useAppStore = create<AppStore>((set) => ({
     set({ inSelectAndEditMode: false, selectedElement: null }),
 
   selectedElement: null,
-  setSelectedElement: (element: HTMLElement | null) =>
-    set({ selectedElement: element }),
+  setSelectedElement: (element) => set({ selectedElement: element }),
   clearSelectedElement: () => set({ selectedElement: null }),
 }));

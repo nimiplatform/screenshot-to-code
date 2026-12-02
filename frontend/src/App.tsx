@@ -1,20 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { generateCode } from "./generateCode";
-import { AppState, AppTheme, EditorTheme, Settings } from "./types";
+import { AppState, AppTheme } from "./types";
 import { NEW_DESIGN_SYSTEM_CONTENT } from "./lib/design-systems";
-import { IS_RUNNING_ON_CLOUD } from "./config";
-import { OnboardingNote } from "./components/messages/OnboardingNote";
-import { usePersistedState } from "./hooks/usePersistedState";
-import TermsOfServiceDialog from "./components/TermsOfServiceDialog";
-import { USER_CLOSE_WEB_SOCKET_CODE } from "./constants";
+import type { NimiAppScope } from '@nimiplatform/kit/auth/app';
+import { useEditorPreferences } from './hooks/useEditorPreferences';
+
 import toast from "react-hot-toast";
 import { nanoid } from "nanoid";
 import { Stack } from "./lib/stacks";
-import { CodeGenerationModel } from "./lib/models";
+
 import useBrowserTabIndicator from "./hooks/useBrowserTabIndicator";
 import { LuChevronLeft } from "react-icons/lu";
 import {
   buildAssistantHistoryMessage,
+  buildCreateRetry,
   buildUpdateGenerationRequest,
   buildUserHistoryMessage,
   cloneVariantHistory,
@@ -27,27 +26,25 @@ import { useProjectStore } from "./store/project-store";
 import { useDesignSystems } from "./hooks/useDesignSystems";
 import {
   buildSelectedElementInstruction,
-  describeElementContext,
 } from "./components/select-and-edit/utils";
 import { useEscapeToExitSelectMode } from "./components/select-and-edit/useEscapeToExitSelectMode";
 import Sidebar from "./components/sidebar/Sidebar";
 import IconStrip from "./components/sidebar/IconStrip";
+import { SavedProjects } from './components/SavedProjects';
 import HistoryDisplay from "./components/history/HistoryDisplay";
 import PreviewPane from "./components/preview/PreviewPane";
 import StartPane from "./components/start-pane/StartPane";
 import SettingsTab from "./components/settings/SettingsTab";
 import DesignSystemsModal from "./components/settings/DesignSystemsModal";
-import { AiEditCommit, Commit } from "./components/commits/types";
+import { AiEditCommit } from "./components/commits/types";
 import { createCommit } from "./components/commits/utils";
 
-function App() {
+function App({ scope, carrier }: { scope: NimiAppScope | null; carrier: 'desktop' | 'web' }) {
   const {
     // Inputs
     inputMode,
     setInputMode,
-    referenceImages,
     setReferenceImages,
-    initialPrompt,
     setInitialPrompt,
     upsertPromptAssets,
     resetPromptAssets,
@@ -55,7 +52,7 @@ function App() {
     head,
     commits,
     addCommit,
-    removeCommit,
+    interruptGeneration,
     setHead,
     appendCommitCode,
     setCommitCode,
@@ -85,31 +82,18 @@ function App() {
     setSelectedElement,
   } = useAppStore();
 
-  // Settings
-  const [settings, setSettings] = usePersistedState<Settings>(
-    {
-      openAiApiKey: null,
-      openAiBaseURL: null,
-      replicateApiKey: null,
-      anthropicApiKey: null,
-      geminiApiKey: null,
-      screenshotOneApiKey: null,
-      isImageGenerationEnabled: true,
-      editorTheme: EditorTheme.COBALT,
-      generatedCodeConfig: Stack.HTML_TAILWIND,
-      codeGenerationModel: CodeGenerationModel.GEMINI_3_FLASH_PREVIEW_MINIMAL,
-      selectedDesignSystemId: null,
-      // Only relevant for hosted version
-      isTermOfServiceAccepted: false,
-    },
-    "setting"
-  );
-  const [appTheme, setAppTheme] = usePersistedState<AppTheme>(
-    AppTheme.SYSTEM,
-    "app-theme"
-  );
+  const { settings, setSettings, appTheme, setAppTheme } = useEditorPreferences(scope);
 
-  const wsRef = useRef<WebSocket>(null);
+  const generation = useRef<AbortController | null>(null);
+  useEffect(() => {
+    if (!scope) return;
+    const interrupted = () => {
+      generation.current?.abort();
+    };
+    scope.signal.addEventListener('abort', interrupted, { once:true });
+    return () => scope.signal.removeEventListener('abort', interrupted);
+  }, [scope]);
+  useEffect(() => () => { generation.current?.abort(); generation.current = null; }, []);
   const lastThinkingEventIdRef = useRef<Record<number, string>>({});
   const lastAssistantEventIdRef = useRef<Record<number, string>>({});
   const lastToolEventIdRef = useRef<Record<number, string>>({});
@@ -127,7 +111,7 @@ function App() {
     createDesignSystem,
     updateDesignSystem,
     deleteDesignSystem,
-  } = useDesignSystems();
+  } = useDesignSystems(scope, carrier);
 
   const setSelectedDesignSystemId = useCallback(
     (id: string | null) => {
@@ -166,28 +150,6 @@ function App() {
   useBrowserTabIndicator(appState === AppState.CODING);
 
   useEscapeToExitSelectMode();
-
-  // When the user already has the settings in local storage, newly added keys
-  // do not get added to the settings so if it's falsy, we populate it with the default
-  // value
-  useEffect(() => {
-    if (!settings.generatedCodeConfig) {
-      setSettings((prev) => ({
-        ...prev,
-        generatedCodeConfig: Stack.HTML_TAILWIND,
-      }));
-    }
-  }, [settings.generatedCodeConfig, setSettings]);
-
-  useEffect(() => {
-    if (!("selectedDesignSystemId" in settings)) {
-      setSettings((prev) => ({
-        ...prev,
-        selectedDesignSystemId: null,
-      }));
-    }
-  }, [settings, setSettings]);
-
 
   useEffect(() => {
     if (
@@ -252,10 +214,17 @@ function App() {
 
     // Inputs
     setInputMode("image");
+    setInitialPrompt("");
     setReferenceImages([]);
   };
 
+  function connectedForGeneration() {
+    if (scope && !scope.signal.aborted) return true;
+    toast.error('Reconnect to your PC to generate. Your current draft has not been sent.');
+    return false;
+  }
   const regenerate = () => {
+    if (!connectedForGeneration()) return;
     if (head === null) {
       toast.error(
         "No current version set. Please contact support via chat or Github."
@@ -279,45 +248,22 @@ function App() {
       return;
     }
 
-    // Re-run the initial create request.
-    if (inputMode === "image" || inputMode === "video") {
-      doCreate(referenceImages, inputMode);
-    } else {
-      doCreateFromText(initialPrompt);
-    }
+    doGenerateCode(buildCreateRetry(currentCommit, inputMode));
   };
 
   // Used when the user cancels the code generation
   const cancelCodeGeneration = () => {
-    wsRef.current?.close?.(USER_CLOSE_WEB_SOCKET_CODE);
-  };
-
-  // Used for user-initiated cancellation and failed edit rollbacks
-  const cancelCodeGenerationAndReset = (commit: Commit) => {
-    // When the current commit is the first version, reset the entire app state
-    if (commit.type === "ai_create") {
-      reset();
-    } else {
-      // Otherwise, remove current commit from commits
-      removeCommit(commit.hash);
-
-      // Revert to parent commit
-      const parentCommitHash = commit.parentHash;
-      if (parentCommitHash) {
-        setHead(parentCommitHash);
-      } else {
-        throw new Error("Parent commit not found");
-      }
-
-      setAppState(AppState.CODE_READY);
-    }
+    generation.current?.abort();
   };
 
   function doGenerateCode(
     params: GenerationRequest,
     generationParentHash: string | null = head
   ) {
-    // Reset the execution console
+    if (!scope || scope.signal.aborted) { toast.error('Connect to your PC before generating code.'); return; }
+    generation.current?.abort();
+    const controller = new AbortController();
+    generation.current = controller;
     resetExecutionConsoles();
 
     // Set the app state to coding during generation
@@ -336,10 +282,8 @@ function App() {
       designSystem: selectedDesignSystem?.content ?? null,
     };
 
-    // Use 4 variants for create, 2 for edits to match backend counts
-    // and avoid a flash when the backend sends the actual variant count
-    const initialVariantCount =
-      requestParams.generationType === "create" ? 4 : 2;
+    // A single pending entry represents preflight until the configured variants are known.
+    const initialVariantCount = 1;
     const baseCommitObject = {
       variants: Array(initialVariantCount)
         .fill(null)
@@ -415,7 +359,29 @@ function App() {
       });
     };
 
-    generateCode(wsRef, updatedParams, {
+    const finishInterruptedRequest = (status: "error" | "cancelled", message: string) => {
+      if (generation.current !== controller) return;
+      generation.current = null;
+      interruptGeneration(commit.hash, status, message);
+      const latest = useProjectStore.getState().commits[commit.hash];
+      if (!latest) return;
+      if (commit.type === "ai_edit" && commit.parentHash && !latest.variants.some(v => v.status === "complete")) {
+        // Keep the failed version in History and the edit draft on its original page.
+        setHead(commit.parentHash);
+        if (status === "error") toast.error(latest.variants.find(v => v.errorMessage)?.errorMessage ?? message);
+      }
+      setAppState(AppState.CODE_READY);
+    };
+
+    controller.signal.addEventListener("abort", () => {
+      const disconnected = scope.signal.aborted;
+      finishInterruptedRequest(disconnected ? "error" : "cancelled", disconnected
+        ? "Connection ended. Reconnect and choose Retry to send this request again."
+        : "Generation cancelled. Your input is available to retry.");
+    }, { once: true });
+
+    void generateCode(scope, controller.signal, updatedParams, {
+      onJournalError: message => toast.error(`Run history not saved: ${message}`),
       onChange: (token, variantIndex) => {
         appendCommitCode(commit.hash, variantIndex, token);
       },
@@ -531,36 +497,14 @@ function App() {
         }
       },
       onCancel: (reason, errorMessage) => {
-        // The project may have been reset while this generation was still in
-        // flight — a stale cancellation must not mutate app state.
-        if (!useProjectStore.getState().commits[commit.hash]) return;
-
-        // Close any running agent events when the socket ends without per-event
-        // terminal messages, otherwise they remain stuck in "running" state.
-        finishInFlightEvents(reason === "request_failed" ? "error" : "complete");
-
-        if (reason === "request_failed" && commit.type === "ai_create") {
-          const latestCreateCommit = useProjectStore.getState().commits[commit.hash];
-          latestCreateCommit?.variants.forEach((variant, variantIndex) => {
-            if (variant.status === "generating") {
-              updateVariantStatus(
-                commit.hash,
-                variantIndex,
-                "error",
-                errorMessage || "Generation failed. Please retry."
-              );
-            }
-          });
-          setAppState(AppState.CODE_READY);
-          return;
-        }
-
-        cancelCodeGenerationAndReset(commit);
+        finishInterruptedRequest(reason === "user_cancelled" ? "cancelled" : "error", errorMessage ?? "Generation stopped.");
       },
       onComplete: () => {
+        if (generation.current !== controller) return;
         // Same guard as onCancel: a generation finishing after its project
         // was reset must not pull the app back into the editor.
         if (!useProjectStore.getState().commits[commit.hash]) return;
+        generation.current = null;
         finishInFlightEvents("complete");
         setAppState(AppState.CODE_READY);
       },
@@ -574,7 +518,7 @@ function App() {
     textPrompt: string = "",
     isAssetExtractionEnabled = true
   ) {
-    // Reset any existing state
+    if (!connectedForGeneration()) return;
     reset();
 
     // Set the input states
@@ -613,6 +557,7 @@ function App() {
         inputMode,
         prompt: {
           text: textPrompt,
+          extractAssets: inputMode === "image" && isAssetExtractionEnabled,
           images: inputMode === "image" ? media : [],
           videos: inputMode === "video" ? media : [],
         },
@@ -627,6 +572,7 @@ function App() {
   }
 
   function doCreateFromText(text: string) {
+    if (!connectedForGeneration()) return;
     // Reset any existing state
     reset();
 
@@ -677,6 +623,7 @@ function App() {
 
   // Subsequent updates
   async function doUpdate(updateInstruction: string) {
+    if (!connectedForGeneration()) return;
     if (updateInstruction.trim() === "") {
       toast.error("Please include some instructions for AI on what to update.");
       return;
@@ -706,9 +653,7 @@ function App() {
       modifiedUpdateInstruction = buildSelectedElementInstruction(
         updateInstruction,
         elementHtml,
-        selectedElement.isConnected
-          ? describeElementContext(selectedElement)
-          : undefined
+        selectedElement.context
       );
       setSelectedElement(null);
     }
@@ -738,13 +683,6 @@ function App() {
     );
   }
 
-  const handleTermDialogOpenChange = (open: boolean) => {
-    setSettings((s) => ({
-      ...s,
-      isTermOfServiceAccepted: !open,
-    }));
-  };
-
   function setStack(stack: Stack) {
     setSettings((prev) => ({
       ...prev,
@@ -763,7 +701,7 @@ function App() {
     const commit = createCommit({
       type: "code_create",
       parentHash: null,
-      variants: [{ code, history: [] }],
+      variants: [{ code, history: [], status: 'complete' }],
       inputs: null,
     });
     addCommit(commit);
@@ -789,18 +727,12 @@ function App() {
           : "min-h-screen"
       }`}
     >
-      {IS_RUNNING_ON_CLOUD && (
-        <TermsOfServiceDialog
-          open={!settings.isTermOfServiceAccepted}
-          onOpenChange={handleTermDialogOpenChange}
-        />
-      )}
-
       {/* Icon strip - always visible */}
       <div
         className="sticky top-0 z-50 lg:fixed lg:inset-y-0 lg:z-50 lg:flex lg:w-16 lg:flex-col"
       >
         <IconStrip
+          projects={appState !== AppState.CODING && <SavedProjects scope={scope} canSave={Boolean(head)} onOpen={()=>{setIsSettingsOpen(false);setIsHistoryOpen(false);setMobilePane('preview');}}/>}
           isHistoryOpen={isHistoryOpen}
           isEditorOpen={!isHistoryOpen && !isSettingsOpen}
           isSettingsOpen={isSettingsOpen}
@@ -889,12 +821,6 @@ function App() {
               </div>
             ) : (
               <>
-                {IS_RUNNING_ON_CLOUD && !settings.openAiApiKey && (
-                  <div className="px-6 mt-4">
-                    <OnboardingNote />
-                  </div>
-                )}
-
                 {(appState === AppState.CODING ||
                   appState === AppState.CODE_READY) && (
                   <Sidebar

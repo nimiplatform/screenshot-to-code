@@ -1,5 +1,5 @@
 import { useProjectStore } from "../../store/project-store";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useThrottle } from "../../hooks/useThrottle";
 import {
   CODE_GENERATION_MODEL_DESCRIPTIONS,
@@ -64,13 +64,15 @@ function VariantThumbnail({ code, isSelected }: VariantThumbnailProps) {
       <iframe
         ref={iframeRef}
         title="variant-preview"
+        tabIndex={-1}
+        aria-hidden="true"
         className="pointer-events-none origin-top-left"
         style={{
           width: `${IFRAME_WIDTH}px`,
           height: `${IFRAME_HEIGHT}px`,
           transform: `scale(${scale})`,
         }}
-        sandbox="allow-scripts allow-same-origin"
+        sandbox="allow-scripts"
       />
     </div>
   );
@@ -86,10 +88,11 @@ function Variants() {
   const generationType: "create" | "update" =
     commit?.type === "ai_create" ? "create" : "update";
 
-  const handleVariantClick = (index: number) => {
+  const handleVariantClick = useCallback((index: number) => {
     if (index === selectedVariantIndex || !head) return;
     updateSelectedVariantIndex(head, index);
-  };
+  }, [head, selectedVariantIndex, updateSelectedVariantIndex]);
+  const canSwitch = variants.length > 1 && !commit?.isCommitted;
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -98,10 +101,7 @@ function Variants() {
         if (code >= "Digit1" && code <= "Digit9") {
           const variantIndex = parseInt(code.replace("Digit", "")) - 1;
           if (
-            commit &&
-            variantIndex < variants.length &&
-            variants.length > 1 &&
-            !commit.isCommitted
+            canSwitch && variantIndex < variants.length
           ) {
             event.preventDefault();
             handleVariantClick(variantIndex);
@@ -112,7 +112,7 @@ function Variants() {
 
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [variants.length, commit?.isCommitted, selectedVariantIndex, head]);
+  }, [canSwitch, variants.length, handleVariantClick]);
 
   if (head === null || !commit) {
     return null;
@@ -130,6 +130,9 @@ function Variants() {
           if (variant.status === "complete") statusColor = "bg-green-500";
           else if (variant.status === "error" || variant.status === "cancelled") statusColor = "bg-red-500";
 
+          const modelName = variant.model
+            ? CODE_GENERATION_MODEL_DESCRIPTIONS[variant.model as CodeGenerationModel]?.name || variant.model
+            : undefined;
           const label = getVariantLabel(variant.model, {
             inputMode,
             generationType,
@@ -143,9 +146,10 @@ function Variants() {
                   ? "ring-2 ring-blue-400 dark:ring-blue-500"
                   : "ring-1 ring-gray-200 dark:ring-gray-700 hover:ring-gray-300 dark:hover:ring-gray-600"
               }`}
-              title={variant.model ? (CODE_GENERATION_MODEL_DESCRIPTIONS[variant.model as CodeGenerationModel]?.name || variant.model) : undefined}
-              onClick={() => handleVariantClick(index)}
             >
+              <button type="button" className="absolute inset-0 z-20 w-full rounded focus-visible:outline focus-visible:-outline-offset-2"
+                aria-label={`Option ${index + 1}${modelName ? ` · ${modelName}` : ""}${variant.status ? ` · ${variant.status}` : ""}`}
+                aria-pressed={index === selectedVariantIndex} onClick={() => handleVariantClick(index)}/>
               {/* Color-coded model badge in the thumbnail corner */}
               {label && (
                 <span
@@ -168,6 +172,7 @@ function Variants() {
                     </span>
                   )}
                 </span>
+                {variant.status && <span className="ml-1 text-xs capitalize text-gray-500 dark:text-gray-400">{variant.status}</span>}
                 {variant.status === "generating" && (
                   <div
                     className="ml-auto shrink-0 inline-flex items-center"
@@ -179,6 +184,7 @@ function Variants() {
                   </div>
                 )}
               </div>
+              {modelName && <div className="px-2 pb-1 break-words bg-white text-xs text-gray-700 dark:bg-zinc-900 dark:text-gray-200">{modelName}</div>}
             </div>
           );
         })}

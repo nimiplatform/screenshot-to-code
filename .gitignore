@@ -1,5 +1,12 @@
 .aider*
 node_modules
+/.nimi/local/
+/dist/
+/dist-renderer/
+/dist-web/
+/dist-electron/
+/dist-electron-package/
+/backend/.venv/
 
 # Project-related files
 
@@ -24,3 +31,4 @@ frontend/.env.local
 
 # Walkthrough demo videos
 walkthrough/
+/nimi-web-*.zip

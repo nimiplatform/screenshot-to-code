@@ -29,6 +29,7 @@ interface ProjectStore {
 
   addCommit: (commit: Commit) => void;
   removeCommit: (hash: CommitHash) => void;
+  interruptGeneration: (hash: CommitHash, status: "error" | "cancelled", message: string) => void;
   resetCommits: () => void;
 
   appendCommitCode: (
@@ -153,6 +154,17 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
       return { commits: newCommits, latestCommitHash: newLatestCommitHash };
     });
   },
+  interruptGeneration: (hash, status, message) => set(state => {
+    const commit = state.commits[hash];
+    if (!commit) return state;
+    const endedAt = Date.now();
+    const variants = commit.variants.map(variant => variant.status !== "generating" ? variant : {
+      ...variant, status, completedAt: endedAt, errorMessage: message,
+      agentEvents: variant.agentEvents?.map(event => event.status === "running"
+        ? { ...event, status: "error" as const, endedAt } : event),
+    });
+    return { commits: { ...state.commits, [hash]: { ...commit, variants } } };
+  }),
   resetCommits: () => set({ commits: {}, latestCommitHash: null }),
 
   appendCommitCode: (hash: CommitHash, numVariant: number, code: string) =>

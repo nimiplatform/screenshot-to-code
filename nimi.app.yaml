@@ -1,0 +1,128 @@
+app_id: io.github.nimiplatform.screenshot-to-code
+public_slug: screenshot-to-code
+display_name: Screenshot to Code
+version: 0.1.1
+profile: standalone
+manifest_role: submitted-input
+app_access:
+  - runtime.consume
+  - integration.provide
+  - integration.consume
+capability_contract_refs:
+  - text.generate
+  - image.generate
+  - vision.locate
+required_standardized_feature_refs: []
+local_development:
+  electron:
+    renderer_origin: http://127.0.0.1:1459
+    host_source_directory: src-electron
+  web:
+    origin: ""
+    redirect_uri: ""
+    client_id: ""
+    realm_environment_id: production
+    realm_url: https://realm.nimi.ai
+    official_web_url: https://nimi.ai
+    command: pnpm run dev:web-renderer
+safety_profile:
+  intended_audience: general
+  content_descriptors: []
+  ai:
+    direct_interaction: true
+    interaction_notice: absent
+    risk_features: []
+    subject_notice: not-applicable
+    outputs:
+      - modality: text
+        exposure: exportable
+        publication_control: not-applicable
+        in_product_notice: absent
+        export_visible_marking: absent
+        machine_readable_marking: absent
+      - modality: image
+        exposure: exportable
+        publication_control: not-applicable
+        in_product_notice: absent
+        export_visible_marking: absent
+        machine_readable_marking: absent
+  data_practices:
+    publisher_direct_external_network: true
+    telemetry: []
+    third_party_account: none
+    user_content_sharing: none
+    commercial_features: []
+    sensitive_data_categories: []
+  high_impact_decision_uses: []
+storage_policy:
+  kind: app-owned-os-storage
+  os_storage_disclosure:
+    - path_pattern: User-selected download destinations
+      purpose: Exported source code and project assets
+      expected_size_band: Varies with embedded images and recordings
+metadata:
+  summary: Turn screenshots and recordings into editable interface code, compare variants and refine selected elements.
+  icon: assets/app-icon.png
+  author: Abi Raja and Screenshot to Code contributors; Nimi adaptation contributors
+  homepage_url: https://github.com/nimiplatform/screenshot-to-code
+  support_url: https://github.com/nimiplatform/screenshot-to-code/issues
+  storefront:
+    schema_version: 2
+    default_locale: en
+    primary_genre: creative-studio
+    secondary_genres: []
+    tag_ids: [creativity, image, text]
+    brand: { accent_color: '#4438AC', surface_tone: dark }
+    locales:
+      en:
+        display_name: Screenshot to Code
+        tagline: Give a screenshot a working interface.
+        summary: Start with a visual reference. Compare the generated page against it, point to a detail you want changed and inspect the HTML.
+        highlights:
+          - id: rebuild
+            title: From reference to preview
+            description: Upload a screenshot and see how the generated interface looks at desktop and phone sizes.
+            showcase_id: generate
+          - id: refine
+            title: Change just the button
+            description: Select an element in the preview and describe the edit. Switch versions to compare the result.
+            showcase_id: edit
+      zh:
+        display_name: Screenshot to Code 截图转代码
+        tagline: 把一张截图变成能操作的页面。
+        summary: 从参考图生成页面，查看 HTML 源码，再点选预览里的具体元素，告诉模型你想改哪里。
+        introduction_file: NIMI_APP.zh.md
+        highlights:
+          - id: rebuild
+            title: 从参考图到页面预览
+            description: 上传截图后，分别查看桌面和手机尺寸的页面，对照布局、文字和间距。
+            showcase_id: generate
+          - id: refine
+            title: 只改选中的按钮
+            description: 在预览里点选元素，描述改动，然后切换前后两个版本核对结果。
+            showcase_id: edit
+    media:
+      capsule_wide:
+        default: assets/storefront/capsule.png
+        alt: { en: A sketch library card beside the Screenshot to Code wordmark, zh: 截图转代码的应用名称旁是一张草图库卡片 }
+      hero_banner:
+        default: assets/storefront/hero.png
+        focal_point: { x: 0.7, y: 0.5 }
+        alt: { en: The Sketch library reference with its blue Open sketches button, zh: 草图库参考图及蓝色的打开按钮 }
+      showcase:
+        - id: generate
+          kind: poster
+          target_carrier: desktop
+          is_fictional_sample: true
+          default: assets/storefront/generate.png
+          title: { en: First preview, zh: 第一次生成 }
+          caption: { en: The reference and its generated page in the desktop editor., zh: 桌面编辑器中的参考图与实际生成的页面。 }
+          alt: { en: The editor shows the uploaded card beside a working Sketch library preview., zh: 编辑器左侧是上传的卡片，右侧是生成的草图库预览。 }
+        - id: edit
+          kind: poster
+          target_carrier: desktop
+          is_fictional_sample: true
+          default: assets/storefront/edit.png
+          title: { en: A targeted revision, zh: 点选后的第二版 }
+          caption: { en: Selecting the button and asking for a label change produces version two., zh: 点选按钮并要求修改文字后生成了第二版。 }
+          alt: { en: The selection and instruction are visible next to the new Browse studies button., zh: 左侧保留选中按钮的指令，右侧按钮文字已变为 Browse studies。 }

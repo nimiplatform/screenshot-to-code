@@ -5,7 +5,7 @@ export function downloadBlob(blob: Blob) {
   // Create a temporary anchor element and trigger the download
   const a = document.createElement("a");
   a.href = videoURL;
-  a.download = "recording.webm";
+  a.download = blob.type.startsWith("video/mp4") ? "recording.mp4" : "recording.webm";
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);

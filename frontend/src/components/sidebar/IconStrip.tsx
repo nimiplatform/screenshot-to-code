@@ -1,6 +1,7 @@
 import { LuClock, LuCode, LuSettings, LuPlus } from "react-icons/lu";
 
 interface IconStripProps {
+  projects: React.ReactNode;
   isHistoryOpen: boolean;
   isEditorOpen: boolean;
   isSettingsOpen: boolean;
@@ -14,6 +15,7 @@ interface IconStripProps {
 }
 
 function IconStrip({
+  projects,
   isHistoryOpen,
   isEditorOpen,
   isSettingsOpen,
@@ -33,7 +35,7 @@ function IconStrip({
         className="rounded-lg p-2 transition-colors hover:bg-gray-200/70 dark:hover:bg-zinc-800 lg:mb-2 lg:p-1"
       >
         <img
-          src="/favicon/main.png"
+          src="./favicon/main.png"
           alt="Logo"
           className="w-5 h-5 dark:invert"
         />
@@ -82,6 +84,7 @@ function IconStrip({
         </button>
       </div>
 
+      {projects}
       {/* Spacer pushes settings to bottom */}
       <div className="hidden flex-1 lg:block" />
 

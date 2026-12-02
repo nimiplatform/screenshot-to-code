@@ -20,24 +20,10 @@ import { useProjectStore } from "../../store/project-store";
 import { extractHtml } from "./extractHtml";
 import PreviewComponent from "./PreviewComponent";
 import { downloadCode } from "./download";
+import toast from 'react-hot-toast';
 import { SelectAndEditToolbarButton } from "../select-and-edit/SelectAndEditControls";
-import { normalizeBabelCdn } from "../../lib/babelCdn";
+import { openIsolatedPreview } from './open-preview';
 import ImageScanningPreview from "./ImageScanningPreview";
-
-function prepareHtmlForNewTab(code: string) {
-  const html = normalizeBabelCdn(code);
-  if (/<base\s/i.test(html)) return html;
-
-  const baseTag = `<base href="${window.location.origin}/">`;
-  return html.replace(/<head(\s[^>]*)?>/i, (match) => `${match}${baseTag}`);
-}
-
-function openInNewTab(code: string) {
-  const blob = new Blob([prepareHtmlForNewTab(code)], { type: "text/html" });
-  const url = URL.createObjectURL(blob);
-  window.open(url, "_blank");
-  window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
-}
 
 interface Props {
   settings: Settings;
@@ -86,8 +72,7 @@ function PreviewPane({ settings, onOpenVersions }: Props) {
     !previewCode.trim() &&
     !!sourceImage;
 
-  const canSelectAndEdit =
-    appState === AppState.CODE_READY || !!isSelectedVariantComplete;
+  const canSelectAndEdit = Boolean(isSelectedVariantComplete && currentCode.trim());
 
   return (
     <div className="flex-1 flex flex-col min-h-0">
@@ -146,10 +131,11 @@ function PreviewPane({ settings, onOpenVersions }: Props) {
                   </div>
                 )}
                 <Button
-                  onClick={() => openInNewTab(previewCode)}
+                  onClick={() => openIsolatedPreview(previewCode)}
                   variant="ghost"
                   size="icon"
-                  title="Open in New Tab"
+                  title="Expand preview"
+                  disabled={!currentCode.trim()}
                   className="h-8 w-8"
                 >
                   <LuExternalLink />
@@ -203,12 +189,12 @@ function PreviewPane({ settings, onOpenVersions }: Props) {
               (activeTab === "desktop" || activeTab === "mobile") && (
                 <SelectAndEditToolbarButton />
               )}
-            {(appState === AppState.CODE_READY || isSelectedVariantComplete) && (
+            {canSelectAndEdit && (
               <Button
-                onClick={() => downloadCode(previewCode)}
+                onClick={() => { try { downloadCode(previewCode); } catch (error) { toast.error(error instanceof Error ? error.message : 'Could not export project.'); } }}
                 variant="ghost"
                 size="icon"
-                title="Download Code"
+                title="Download ZIP with HTML and embedded images. Linked resources remain online."
                 className="h-9 w-9"
                 data-testid="download-code"
               >

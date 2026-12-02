@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { HTTP_BACKEND_URL } from "../../config";
+import { compareInputs } from '../../lib/input-comparison';
 import EvalNavigation from "./EvalNavigation";
 
 interface OpenAIInputDifference {
@@ -42,29 +42,11 @@ function OpenAIInputComparePage() {
     setError("");
 
     try {
-      const response = await fetch(`${HTTP_BACKEND_URL}/openai-input-compare`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          left_json: leftJson,
-          right_json: rightJson,
-        }),
-      });
-
-      const data = await response.json();
-      if (!response.ok) {
-        setResult(null);
-        setError(data.detail || "Compare request failed.");
-        return;
-      }
-
-      setResult(data);
+      setResult(compareInputs(leftJson, rightJson));
     } catch (requestError) {
       console.error("Error comparing OpenAI inputs", requestError);
       setResult(null);
-      setError("Compare request failed.");
+      setError(requestError instanceof Error ? requestError.message : 'Could not compare the inputs.');
     } finally {
       setIsLoading(false);
     }

@@ -4,6 +4,8 @@ import { toast } from "react-hot-toast";
 import { Cross2Icon, ImageIcon } from "@radix-ui/react-icons";
 import { ScreenRecorderState } from "../../../types";
 import ScreenRecorder from "../../recording/ScreenRecorder";
+import { prepareVideoUpload } from '../../recording/prepare-upload';
+import { blobToBase64DataUrl } from '../../recording/utils';
 import { DesignSystemSelectorProps } from "../../settings/DesignSystemSelector";
 import { Stack } from "../../../lib/stacks";
 import ScreenshotToCodeControls from "../ScreenshotToCodeControls";
@@ -66,6 +68,10 @@ function UploadTab({ doCreate, stack, setStack, designSystem }: Props) {
   const [selectedIndex, setSelectedIndex] = useState(0);
   const textInputRef = useRef<HTMLTextAreaElement>(null);
   const filesRef = useRef<FileWithPreview[]>([]);
+  const [preparingVideo, setPreparingVideo] = useState(false);
+  const currentRead = useRef<AbortController | null>(null);
+  const preparationPreview = useRef<HTMLDivElement>(null);
+  useEffect(() => () => currentRead.current?.abort(), []);
   const [screenRecorderState, setScreenRecorderState] =
     useState<ScreenRecorderState>(ScreenRecorderState.INITIAL);
 
@@ -123,7 +129,7 @@ function UploadTab({ doCreate, stack, setStack, designSystem }: Props) {
 
   const handleAddFiles = useCallback(
     async (acceptedFiles: File[]) => {
-      if (acceptedFiles.length === 0) return;
+      if (acceptedFiles.length === 0 || currentRead.current) return;
 
       const incomingHasVideo = acceptedFiles.some(isVideoFile);
       const hasExistingImages = files.length > 0 && uploadedInputMode === "image";
@@ -164,8 +170,14 @@ function UploadTab({ doCreate, stack, setStack, designSystem }: Props) {
         })
       ) as FileWithPreview[];
 
+      const read = new AbortController();
+      currentRead.current = read;
+      setPreparingVideo(incomingHasVideo);
       try {
-        const dataUrls = await Promise.all(filesToAdd.map((file) => fileToDataURL(file)));
+        const dataUrls = incomingHasVideo
+          ? [await blobToBase64DataUrl(await prepareVideoUpload(filesToAdd[0], read.signal, preparationPreview.current!))]
+          : await Promise.all(filesToAdd.map(fileToDataURL));
+        read.signal.throwIfAborted();
         if (dataUrls.length === 0) return;
 
         if (incomingHasVideo) {
@@ -186,8 +198,10 @@ function UploadTab({ doCreate, stack, setStack, designSystem }: Props) {
         setTimeout(() => textInputRef.current?.focus(), 100);
       } catch (error) {
         newFiles.forEach((file) => URL.revokeObjectURL(file.preview));
-        toast.error("Error reading files.");
-        console.error("Error reading files:", error);
+        if (!read.signal.aborted) toast.error(error instanceof Error ? error.message : 'Could not read the file.');
+      } finally {
+        currentRead.current = null;
+        if (!read.signal.aborted) setPreparingVideo(false);
       }
     },
     [files, uploadedInputMode]
@@ -202,6 +216,7 @@ function UploadTab({ doCreate, stack, setStack, designSystem }: Props) {
     isDragActive,
     open,
   } = useDropzone({
+    disabled: preparingVideo,
     maxFiles: MAX_FILES,
     maxSize: 1024 * 1024 * 20,
     noClick: true,
@@ -296,6 +311,8 @@ function UploadTab({ doCreate, stack, setStack, designSystem }: Props) {
 
   return (
     <div className="flex flex-col items-center gap-6">
+      <div ref={preparationPreview} className="empty:hidden" />
+      {preparingVideo && <p role="status">Preparing the video on this device. Converting a clip can take its playback duration.</p>}
       {screenRecorderState === ScreenRecorderState.INITIAL && !hasUploadedFile && (
         <div {...getRootProps({ className: dropzoneClassName })} data-testid="upload-dropzone">
           <input data-testid="upload-input" {...getInputProps()} />

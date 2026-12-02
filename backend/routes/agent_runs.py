@@ -207,7 +207,7 @@ async def get_agent_run_output(run_id: str) -> HTMLResponse:
         path = os.path.join(run_dir, candidate)
         if os.path.isfile(path):
             with open(path, "r", encoding="utf-8") as f:
-                return HTMLResponse(content=f.read())
+                return HTMLResponse(content=f.read(), headers={"Content-Security-Policy": "sandbox allow-scripts allow-forms"})
     raise HTTPException(status_code=404, detail="Run has no captured output")
 
 

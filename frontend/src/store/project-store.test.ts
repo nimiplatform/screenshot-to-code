@@ -16,7 +16,7 @@ function createGeneratingCommit(): Commit {
 }
 
 describe("version navigation", () => {
-  const selectedElement = { tagName: "BUTTON" } as HTMLElement;
+  const selectedElement = { tagName: "BUTTON", outerHTML: "<button>Save</button>", context: "main > button" };
 
   beforeEach(() => {
     useProjectStore.setState({ head: "latest" });
@@ -84,4 +84,21 @@ describe("variant completion timestamps", () => {
       ).toBe(116_000);
     }
   );
+});
+
+describe("interrupted generation", () => {
+  test.each(["error", "cancelled"] as const)("keeps successful variants and input after %s", status => {
+    const store = useProjectStore.getState();
+    const commit = createGeneratingCommit();
+    store.addCommit(commit);
+    store.resizeVariants(commit.hash, 2);
+    store.setCommitCode(commit.hash, 0, "<main>finished</main>");
+    store.updateVariantStatus(commit.hash, 0, "complete");
+    store.startAgentEvent(commit.hash, 1, {id:"pending",type:"tool",status:"running",startedAt:1000});
+    store.interruptGeneration(commit.hash, status, "Stopped");
+    const saved = useProjectStore.getState().commits[commit.hash];
+    expect(saved.inputs).toEqual(commit.inputs);
+    expect(saved.variants[0]).toMatchObject({status:"complete",code:"<main>finished</main>"});
+    expect(saved.variants[1]).toMatchObject({status,errorMessage:"Stopped",agentEvents:[{id:"pending",status:"error"}]});
+  });
 });

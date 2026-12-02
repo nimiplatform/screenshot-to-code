@@ -21,7 +21,7 @@ import {
   BsCamera,
 } from "react-icons/bs";
 import ReactMarkdown from "react-markdown";
-import { Light as SyntaxHighlighterBase } from "react-syntax-highlighter";
+import { Light as SyntaxHighlighter } from "react-syntax-highlighter";
 import html from "react-syntax-highlighter/dist/esm/languages/hljs/xml";
 import { vs2015 } from "react-syntax-highlighter/dist/esm/styles/hljs";
 import WorkingPulse from "../core/WorkingPulse";
@@ -31,8 +31,7 @@ import {
   isTerminalVariantStatus,
 } from "./generation-time";
 
-SyntaxHighlighterBase.registerLanguage("html", html);
-const SyntaxHighlighter = SyntaxHighlighterBase as any;
+SyntaxHighlighter.registerLanguage("html", html);
 
 function ExpandablePrompt({ prompt }: { prompt: string }) {
   const [isExpanded, setIsExpanded] = useState(false);
@@ -128,6 +127,15 @@ function getRecord(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
+function getString(value: unknown, field: string): string | undefined {
+  const text = getRecord(value)?.[field];
+  return typeof text === "string" ? text : undefined;
+}
+
+function getStrings(value: unknown, field: string) {
+  return getArrayField(value, field)?.filter((entry): entry is string => typeof entry === "string");
+}
+
 function getExtractedAssetPreviewUrl(asset: unknown): string | null {
   const assetRecord = getRecord(asset);
   if (!assetRecord) return null;
@@ -199,6 +207,7 @@ function getEventTitle(event: AgentEvent): string {
     return "Assistant response";
   }
   if (event.type === "tool") {
+    if (event.status === "error") return `${event.toolName || "Tool"} failed`;
     if (event.toolName === "create_file") {
       return event.status === "running" ? "Creating file" : "Created file";
     }
@@ -206,18 +215,14 @@ function getEventTitle(event: AgentEvent): string {
       return event.status === "running" ? "Editing file" : "Edited file";
     }
     if (event.toolName === "generate_images") {
-      const input = event.input as any;
-      const output = event.output as any;
-      const count = output?.images?.length || input?.count || 0;
+      const count = getArrayField(event.output, "images")?.length ?? getArrayField(event.input, "prompts")?.length;
       if (event.status === "running") {
         return count ? `Generating ${count} image${count !== 1 ? "s" : ""}` : "Generating images";
       }
       return count ? `Generated ${count} image${count !== 1 ? "s" : ""}` : "Generated images";
     }
     if (event.toolName === "remove_backgrounds") {
-      const rbInput = event.input as any;
-      const rbOutput = event.output as any;
-      const rbCount = rbOutput?.images?.length || rbInput?.image_urls?.length || 0;
+      const rbCount = getArrayField(event.output, "images")?.length ?? getArrayField(event.input, "image_urls")?.length ?? 0;
       if (event.status === "running") {
         return rbCount > 1 ? `Removing ${rbCount} backgrounds` : "Removing background";
       }
@@ -243,9 +248,7 @@ function getEventTitle(event: AgentEvent): string {
         : "Retrieved option";
     }
     if (event.toolName === "save_assets") {
-      const saveInput = event.input as any;
-      const saveOutput = event.output as any;
-      const saveCount = saveOutput?.images?.length || saveInput?.asset_ids?.length || 0;
+      const saveCount = getArrayField(event.output, "images")?.length ?? getArrayField(event.input, "screenshots")?.length ?? getArrayField(event.input, "asset_ids")?.length ?? 0;
       if (event.status === "running") {
         return saveCount > 1 ? `Saving ${saveCount} assets` : "Saving asset";
       }
@@ -309,35 +312,49 @@ function renderToolDetails(event: AgentEvent, variantCode?: string) {
     );
   };
 
-  const output = event.output as any;
-  const input = event.input as any;
-  const hasError = Boolean(output?.error);
-  const images =
-    output && Array.isArray(output.images) ? (output.images as Array<any>) : null;
-  const edits =
-    output && Array.isArray(output.edits) ? (output.edits as Array<any>) : null;
-  const extractedAssets =
-    output && Array.isArray(output.assets) ? (output.assets as Array<unknown>) : null;
+  const input = event.input;
+  const output = event.output;
+  const errorMessage = getString(output, "error") ?? (event.status === "error" && typeof output === "string" ? output : null);
+  const hasError = Boolean(errorMessage);
+  const images = getArrayField(output, "images")?.map(item => ({
+    url: getString(item, "url"),
+    prompt: getString(item, "prompt"),
+    image_url: getString(item, "image_url"),
+    result_url: getString(item, "result_url"),
+    image_urls: getStrings(item, "image_urls"),
+    status: getString(item, "status"),
+    aspect_ratio: getString(item, "aspect_ratio"),
+    error: getString(item, "error"),
+    asset_id: getString(item, "asset_id"),
+    public_url: getString(item, "public_url"),
+  }));
+  const edits = (getArrayField(output, "edits") ?? getArrayField(input, "edits"))?.map(edit => ({
+    old_text: getString(edit, "old_text"),
+    new_text: getString(edit, "new_text"),
+    replaced: getRecord(edit)?.replaced,
+  }));
+  const extractedAssets = getArrayField(output, "assets");
   const successfulExtractedAssets =
     extractedAssets?.filter(isSuccessfulExtractedAsset) || null;
   const visibleExtractedAssets =
     hasError && successfulExtractedAssets
       ? successfulExtractedAssets
       : extractedAssets;
-  const screenshotPreviews =
-    output && Array.isArray(output.screenshots)
-      ? (output.screenshots as Array<unknown>)
-      : [];
-
+  const screenshotPreviews = getArrayField(output, "screenshots") ?? [];
+  const prompts = getStrings(input, "prompts");
+  const imageUrls = getStrings(input, "image_urls");
+  const requestedEdits = getArrayField(input, "edits");
+  const assetIds = getStrings(input, "asset_ids");
+  const descriptions = getStrings(input, "asset_descriptions");
   return (
     <div className="text-sm text-gray-700 dark:text-gray-200">
       {hasError && (
         <div className="rounded-md border border-red-200 dark:border-red-700 bg-red-50 dark:bg-red-900/30 p-3">
           <div className="text-xs uppercase tracking-wide text-red-500">Error</div>
           <div className="mt-1 text-sm text-red-700 dark:text-red-200">
-            {output?.error}
+            {errorMessage}
           </div>
-          {event.input && (
+          {event.input != null && (
             <div className="mt-2">
               <div className="text-xs uppercase tracking-wide text-red-400">
                 Input
@@ -375,7 +392,7 @@ function renderToolDetails(event: AgentEvent, variantCode?: string) {
                   </div>
                 </div>
               </div>
-              {edit.replaced !== undefined && (
+              {typeof edit.replaced === "number" && (
                 <div className="mt-2 text-xs text-gray-500">
                   Replaced {edit.replaced} time{edit.replaced === 1 ? "" : "s"}
                 </div>
@@ -388,9 +405,9 @@ function renderToolDetails(event: AgentEvent, variantCode?: string) {
       {event.toolName === "generate_images" && !hasError && (
         <div>
           {/* While running: show prompts with dividers */}
-          {event.status === "running" && input?.prompts && Array.isArray(input.prompts) && (
+          {event.status === "running" && prompts && (
             <div className="divide-y divide-gray-100 dark:divide-gray-800">
-              {input.prompts.map((prompt: string, index: number) => (
+              {prompts.map((prompt: string, index: number) => (
                 <div key={index} className="text-xs text-gray-600 dark:text-gray-400 py-1.5">
                   {prompt}
                 </div>
@@ -429,9 +446,9 @@ function renderToolDetails(event: AgentEvent, variantCode?: string) {
       {event.toolName === "remove_backgrounds" && !hasError && (
         <div>
           {/* While running: show the source images */}
-          {event.status === "running" && input?.image_urls && Array.isArray(input.image_urls) && (
+          {event.status === "running" && imageUrls && (
             <div className="divide-y divide-gray-100 dark:divide-gray-800">
-              {input.image_urls.map((url: string, index: number) => (
+              {imageUrls.map((url: string, index: number) => (
                 <div key={index} className="py-2">
                   <img
                     src={url}
@@ -444,9 +461,9 @@ function renderToolDetails(event: AgentEvent, variantCode?: string) {
             </div>
           )}
           {/* After complete: before/after side by side for each image */}
-          {event.status !== "running" && output?.images && Array.isArray(output.images) && (
+          {event.status !== "running" && images && (
             <div className="divide-y divide-gray-100 dark:divide-gray-800">
-              {output.images.map((item: any, index: number) => (
+              {images.map((item, index: number) => (
                 <div key={`${item.image_url}-${index}`} className="flex gap-2 py-2">
                   <div className="w-1/2">
                     <div className="text-xs text-gray-500 dark:text-gray-400 mb-1">Before</div>
@@ -493,10 +510,9 @@ function renderToolDetails(event: AgentEvent, variantCode?: string) {
       {event.toolName === "edit_images" && !hasError && (
         <div>
           {event.status === "running" &&
-            input?.edits &&
-            Array.isArray(input.edits) && (
+            requestedEdits && (
               <div className="divide-y divide-gray-100 dark:divide-gray-800">
-                {input.edits.map((rawItem: unknown, index: number) => {
+                {requestedEdits.map((rawItem: unknown, index: number) => {
                   const item = getRecord(rawItem);
                   const imageUrls = (getArrayField(item, "image_urls") || []).filter(
                     (url): url is string => typeof url === "string"
@@ -661,9 +677,9 @@ function renderToolDetails(event: AgentEvent, variantCode?: string) {
 
       {event.toolName === "save_assets" && !hasError && (
         <div className="space-y-3">
-          {event.status === "running" && input?.asset_ids && Array.isArray(input.asset_ids) && (
+          {event.status === "running" && assetIds && (
             <div className="divide-y divide-gray-100 dark:divide-gray-800">
-              {input.asset_ids.map((assetId: string, index: number) => (
+              {assetIds.map((assetId: string, index: number) => (
                 <div key={`${assetId}-${index}`} className="py-2">
                   <div className="text-xs text-gray-500 dark:text-gray-400 mb-1">
                     Asset ID
@@ -675,9 +691,9 @@ function renderToolDetails(event: AgentEvent, variantCode?: string) {
               ))}
             </div>
           )}
-          {event.status !== "running" && output?.images && Array.isArray(output.images) && (
+          {event.status !== "running" && images && (
             <div className="divide-y divide-gray-100 dark:divide-gray-800">
-              {output.images.map((item: any, index: number) => (
+              {images.map((item, index: number) => (
                 <div key={`${item.asset_id}-${index}`} className="flex gap-3 py-2">
                   <div className="w-1/2">
                     <div className="text-xs text-gray-500 dark:text-gray-400 mb-1">
@@ -716,10 +732,9 @@ function renderToolDetails(event: AgentEvent, variantCode?: string) {
           <div>
             {!hasError &&
               event.status === "running" &&
-              input?.asset_descriptions &&
-              Array.isArray(input.asset_descriptions) && (
+              descriptions && (
                 <div className="divide-y divide-gray-100 dark:divide-gray-800">
-                  {input.asset_descriptions.map((description: string, index: number) => (
+                  {descriptions.map((description: string, index: number) => (
                     <div key={`${description}-${index}`} className="py-2">
                       <div className="text-xs text-gray-500 dark:text-gray-400 mb-1">
                         Asset {index + 1}
@@ -831,7 +846,7 @@ function renderToolDetails(event: AgentEvent, variantCode?: string) {
           </div>
         )}
 
-      {event.toolName === "screenshot_preview" && !hasError && (
+      {event.toolName === "screenshot_preview" && (event.status === "running" || screenshotPreviews.length > 0) && !hasError && (
         <div>
           {event.status === "running" && (
             <div className="text-xs text-gray-600 dark:text-gray-400 py-1.5">
@@ -877,9 +892,9 @@ function renderToolDetails(event: AgentEvent, variantCode?: string) {
         </div>
       )}
 
-      {!event.toolName && !hasError && (
+      {(!event.toolName || typeof output === "string") && !hasError && (
         <>
-          {event.input && (
+          {event.input != null && (
             <div>
               <div className="text-xs uppercase tracking-wide text-gray-400">
                 Input
@@ -887,7 +902,7 @@ function renderToolDetails(event: AgentEvent, variantCode?: string) {
               {renderJson(event.input)}
             </div>
           )}
-          {event.output && (
+          {event.output != null && (
             <div className="mt-3">
               <div className="text-xs uppercase tracking-wide text-gray-400">
                 Output

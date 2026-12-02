@@ -1,16 +1,55 @@
 {
   "name": "screenshot-to-code",
   "private": true,
-  "version": "0.0.0",
+  "author": "Abi Raja and Screenshot to Code contributors; Nimi adaptation contributors",
+  "license": "MIT",
+  "dependencies": {
+    "@nimiplatform/sdk": "0.24.0-rc.14",
+    "@nimiplatform/kit": "0.24.0-rc.23",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-i18next": "^17.0.0",
+    "i18next": "^26.7.2"
+  },
+  "devDependencies": {
+    "@electron/packager": "^20.3.0",
+    "@types/node": "^24.19.2",
+    "@vitejs/plugin-react": "^6.2.1",
+    "@tailwindcss/vite": "^4.3.5",
+    "electron": "^45.4.1",
+    "esbuild": "^0.28.2",
+    "pngjs": "^7.0.0",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^6.0.3",
+    "vite": "^8.3.8",
+    "yaml": "^2.9.1",
+    "@nimiplatform/app-tools": "0.16.0-rc.21",
+    "@nimiplatform/nimi-coding": "0.7.1"
+  },
+  "version": "0.1.1",
+  "main": "dist-electron/main.js",
   "type": "module",
   "scripts": {
+    "dev": "nimi-app dev --shell electron",
+    "dev:renderer": "vite --config vite.config.ts --host 127.0.0.1 --port 1459 --strictPort",
+    "dev:web": "nimi-app dev --platform web",
+    "dev:web-renderer": "vite --config vite.web.config.ts",
+    "build:web:release": "vite build --config vite.web.config.ts --mode web-release",
+    "build": "vite build --config vite.config.ts",
+    "build:electron": "tsc -p tsconfig.electron.json && node scripts/bundle-electron-preload.mjs",
+    "build:electron:production": "node scripts/clean-electron-production.mjs && pnpm run build && pnpm run build:electron && node scripts/package-electron-production.mjs",
+    "postinstall": "install-electron --no",
     "test": "pnpm run test:frontend && pnpm run test:backend",
-    "test:frontend": "pnpm -C frontend test",
-    "test:backend": "cd backend && poetry run pytest"
+    "test:frontend": "pnpm -C frontend exec jest --runInBand",
+    "test:backend": "node scripts/test-backend.mjs",
+    "dev:shell": "nimi-app dev",
+    "dev:electron": "nimi-app dev --shell electron",
+    "sync": "nimi-app sync",
+    "pack": "nimi-app pack"
   },
   "workspaces": [
     "frontend",
     "backend"
   ],
-  "packageManager": "pnpm@10.32.1"
+  "packageManager": "pnpm@10.34.7"
 }

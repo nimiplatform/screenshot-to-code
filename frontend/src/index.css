@@ -1,6 +1,10 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+@import '@nimiplatform/kit/ui/styles.css';
+@import '@nimiplatform/kit/ui/themes/light.css';
+@import '@nimiplatform/kit/ui/themes/nimi-accent.css';
+@import 'tailwindcss';
+@config '../tailwind.config.js';
+@source '../../node_modules/@nimiplatform/kit/dist';
+html,body,#root {height:100%;margin:0;}
 
 @keyframes scan-sweep {
   0% { top: -7rem; opacity: 0.55; }

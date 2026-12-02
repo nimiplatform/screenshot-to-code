@@ -1,4 +1,34 @@
-# screenshot-to-code
+# Screenshot to Code for Nimi
+
+The `nimi` branch integrates the upstream editor, not a separate demo. See the [English introduction](NIMI_APP.md) or [中文介绍](NIMI_APP.zh.md). Abi Raja's original [MIT license](LICENSE) applies; the Electron scaffold has its own [notice](licenses/nimi-app-template.txt).
+
+## Develop this edition
+
+Use Node 24 and the pnpm version declared in the root `package.json`. Run `pnpm install --frozen-lockfile`. With Nimi Home and its Runtime running, use `pnpm run dev` for the supervised Desktop editor. For existing development data, list the current registrations with `pnpm exec nimi-app dev --list-registrations` and explicitly resume the intended registration. Choose models via Settings; the Nimi editor does not require provider keys or a separately running FastAPI service. Hosted Web development uses `pnpm exec nimi-app dev --platform web` and requires an exact, admitted HTTPS development origin, client ID and redirect URI. The immutable production bundle alone does not admit that source.
+
+Use `pnpm exec nimicoding doctor` for the managed projections. `pnpm exec nimi-app test` runs the renderer tests and retained Python suite (install the `backend/` Poetry environment first). On a matching machine run `pnpm exec nimi-app build --target macos-aarch64 --production` or use `windows-x86_64`, then `pnpm exec nimi-app pack --target <target> --production`. Build the hosted bundle with `pnpm run build:web:release` and the `NIMI_WEB_VERSION` and unused `NIMI_WEB_ARCHIVE` path required by the managed Web workflow. `pnpm exec nimi-app check --storefront --production` checks the bilingual Storefront v2; it does not publish it.
+
+### Integration status — 0.1.1 pre-release
+
+The macOS supervised editor has exercised importing interactive HTML, asking the selected model to change its heading, switching between the two versions and using the preserved button. A downloaded ZIP contained the HTML and an extracted PNG referenced by its relative path. The design library's local create, edit, read and delete actions were exercised in the editor.
+
+Run Evals, Sessions, Compare and Best of N now use Nimi App storage and the editor's configured model runner. On macOS a batch with the Sketch library screenshot completed, persisted its output and displayed a working three-item list in Compare. A separate text brief recorded a rejected request and a provider failure. The run viewer preserves failed attempts. Best of N also accepted two user-selected HTML files, rendered both interactions and downloaded a CSV containing the vote. Detailed diagnostics are opt-in. For local HTML comparisons, embed dependent assets in each HTML file.
+
+The installed edition completed an in-place macOS arm64 local update from 0.1.0 to 0.1.1. The new Host reopened an explicitly saved prior-version project, its working button and its unsent edit. A fresh model edit changed the heading to “Edition 011”. A downloaded ZIP contained that source and its 68-byte PNG. After stopping and launching the Host again from Home, Projects reopened both versions and the second unsent note. The accepted production archive SHA-256 was `4495a6887067085c280ef96e7548d255d0a2b52696e1035f0ac15379b3ce8723` (no Developer ID signature or notarization). The Web bundle SHA-256 was `2c817d7017846f5ffc294f667e95a69433ed6e69a0e59219c224c2b9e5128a82`. Both packaged copies of the upstream license match the original Git blob.
+
+The supervised editor also ran a two-configuration comparison, showed a per-model streaming-tools error alongside a working variant, and retained the typed edit when cancelled. The model inspected a 342×684 mobile screenshot. A real image generation call returned an image. From a separate reference it produced a cutout whose exported PNG retained the original fully opaque pixels, then changed the vase colour and exported the new JPEG. The tested `vision.locate` configuration had no selectable target. The hosted cross-App permission flow remains unqualified.
+
+Earlier development acceptance covered screenshot-to-HTML, selected-element editing, a short uploaded WebM converted to MP4 and explicitly reopening a saved project with an unsent edit after restarting its supervised Host. The developer and imported routes have separate acceptance records.
+
+The installed URL tab opened the selected public website in Chrome after its native confirmation. Screen capture reached the OS window selector; returning a selected frame and recording a new clip still need confirmation. The local install reused existing App access. Fresh permission grants and cross-account recovery have not been exercised.
+
+Current checks passed with 63 renderer tests (6 skipped), frontend lint and TypeScript. The retained backend passed 280 tests, and Pyright reported 0 errors and 36 warnings. The Home inventory repair passed its targeted 44 tests. Storefront production check and revision 1 pack passed with five images. At inspection, the publisher repository had immutable Releases disabled and returned no active tag rulesets. The present worktree has no publisher Release, signed attestation or Registry submission for this version.
+
+Hosted Web development is waiting for its registered HTTPS origin, redirect URI and public client ID. The versioned ZIP can be checked locally. Windows x64 installation will be exercised on a Windows host. The public listing requires a publisher Release and Registry admission.
+
+## Original upstream README
+
+The following describes the **independent upstream distribution**, including its separate hosted service, historical model choices and self-hosting instructions. It is not a setup guide for the Nimi edition.
 
 Convert screenshots, mockups, Figma designs, and screen recordings into clean, functional code using AI. The easiest way to try this is using [the hosted version at screenshottocode.com](https://screenshottocode.com), independently run by evolvAI LLC (email: screenshottocode@evolvai.biz).
 

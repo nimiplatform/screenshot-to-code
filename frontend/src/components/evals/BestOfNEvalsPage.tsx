@@ -1,38 +1,36 @@
 import React, { useState, useEffect, useRef } from "react";
-import { HTTP_BACKEND_URL } from "../../config";
+import type { NimiAppScope } from "@nimiplatform/kit/core/app-session";
+import { readEvalFiles, type OutputFileGroup } from "../../lib/eval-output-files";
+import { evaluationData } from "../../lib/evaluations";
 import { Dialog, DialogContent, DialogTrigger } from "../ui/dialog";
 import EvalNavigation from "./EvalNavigation";
 
 interface Eval {
-  input: string;
+  filename: string;
+  image: string | null;
+  brief: string | null;
   outputs: string[];
 }
 
-// Update type to support any folder as winner
 type Outcome = number | "tie" | null;
 
-interface BestOfNEvalsResponse {
-  evals: Eval[];
-  folder_names: string[];
+function scrollDocument(html: string) {
+  return `<!doctype html><script>addEventListener('scroll',()=>parent.postMessage({type:'preview-scroll',x:scrollX,y:scrollY},'*'));addEventListener('message',e=>{if(e.source===parent&&e.data?.type==='preview-scroll')scrollTo(e.data.x,e.data.y)})</script>${html}`;
 }
 
-interface OutputFolder {
-  name: string;
-  path: string;
-  modified_time: number;
-}
-
-function BestOfNEvalsPage() {
+function BestOfNEvalsPage({ scope }: { scope: NimiAppScope | null }) {
   const [evals, setEvals] = React.useState<Eval[]>([]);
   const [outcomes, setOutcomes] = React.useState<Outcome[]>([]);
-  const [folderNames, setFolderNames] = useState<string[]>([]);
-  // Track multiple folder paths
-  const [folderPaths, setFolderPaths] = useState<string[]>([""]);
+  const [groupLabels, setGroupLabels] = useState<string[]>([]);
+  const [groupKeys, setGroupKeys] = useState<string[]>([""]);
   const [isLoading, setIsLoading] = useState(false);
   const [selectedHtml, setSelectedHtml] = useState<string>("");
 
-  // Available folders from backend
-  const [availableFolders, setAvailableFolders] = useState<OutputFolder[]>([]);
+  const [source, setSource] = useState<"runs" | "files">("runs");
+  const [references, setReferences] = useState<File[]>([]);
+  const [fileGroups, setFileGroups] = useState<OutputFileGroup[]>([{label: "Group 1", files: []}]);
+
+  const [availableGroups, setAvailableGroups] = useState<{ key: string; label: string }[]>([]);
 
   // Navigation state
   const [currentComparisonIndex, setCurrentComparisonIndex] = useState(0);
@@ -44,79 +42,42 @@ function BestOfNEvalsPage() {
     "all"
   );
 
-  // Refs for synchronized scrolling
-  const iframeRefs = useRef<(HTMLIFrameElement | null)[]>([]);
+  const iframeRef = useRef<HTMLIFrameElement>(null);
+  const scrollPosition = useRef({ x: 0, y: 0 });
+  const [errorMessage, setErrorMessage] = useState("");
+  const [refresh, setRefresh] = useState(0);
+  const [groupsLoaded, setGroupsLoaded] = useState(false);
 
-  // Fetch available folders on mount
   useEffect(() => {
-    const fetchFolders = async () => {
-      try {
-        const response = await fetch(`${HTTP_BACKEND_URL}/output_folders`);
-        const folders: OutputFolder[] = await response.json();
-        setAvailableFolders(folders);
-      } catch (error) {
-        console.error("Error fetching folders:", error);
+    if (!scope) return;
+    let active = true;
+    setGroupsLoaded(false);
+    setErrorMessage("");
+    evaluationData(scope).outputGroups().then(groups => {
+      if (active) {
+        setAvailableGroups(groups);
+        setGroupsLoaded(true);
       }
-    };
-    fetchFolders();
-  }, []);
+    }).catch(error => {
+      if (active) setErrorMessage(error instanceof Error ? error.message : String(error));
+    });
+    return () => { active = false; };
+  }, [scope, refresh]);
 
-  // Synchronized scrolling effect
   useEffect(() => {
-    const setupSyncScrolling = () => {
-      const iframes = iframeRefs.current.filter(Boolean);
-      if (iframes.length < 2) return;
-
-      const syncScroll = (sourceIframe: HTMLIFrameElement) => {
-        try {
-          const sourceDocument =
-            sourceIframe.contentDocument ||
-            sourceIframe.contentWindow?.document;
-          if (!sourceDocument) return;
-
-          const syncHandler = () => {
-            const scrollTop =
-              sourceDocument.documentElement.scrollTop ||
-              sourceDocument.body.scrollTop;
-            const scrollLeft =
-              sourceDocument.documentElement.scrollLeft ||
-              sourceDocument.body.scrollLeft;
-
-            iframes.forEach((iframe) => {
-              if (!iframe || iframe === sourceIframe) return;
-              try {
-                const targetDocument =
-                  iframe.contentDocument || iframe.contentWindow?.document;
-                if (targetDocument) {
-                  targetDocument.documentElement.scrollTop = scrollTop;
-                  targetDocument.body.scrollTop = scrollTop;
-                  targetDocument.documentElement.scrollLeft = scrollLeft;
-                  targetDocument.body.scrollLeft = scrollLeft;
-                }
-              } catch (e) {
-                // Ignore cross-origin errors
-              }
-            });
-          };
-
-          sourceDocument.addEventListener("scroll", syncHandler);
-          return () =>
-            sourceDocument.removeEventListener("scroll", syncHandler);
-        } catch (e) {
-          // Ignore cross-origin errors
-        }
-      };
-
-      const cleanupFunctions = iframes
-        .map((iframe) => (iframe ? syncScroll(iframe) : null))
-        .filter(Boolean);
-      return () => cleanupFunctions.forEach((cleanup) => cleanup?.());
-    };
-
-    // Wait for iframes to load
-    const timer = setTimeout(setupSyncScrolling, 1000);
-    return () => clearTimeout(timer);
+    scrollPosition.current = { x: 0, y: 0 };
   }, [currentComparisonIndex, evals]);
+
+  useEffect(() => {
+    const rememberScroll = (event: MessageEvent) => {
+      const {data, source} = event;
+      if (!source || source !== iframeRef.current?.contentWindow || event.origin !== "null" ||
+          data?.type !== "preview-scroll" || !Number.isFinite(data.x) || !Number.isFinite(data.y)) return;
+      scrollPosition.current = { x: data.x, y: data.y };
+    };
+    window.addEventListener("message", rememberScroll);
+    return () => window.removeEventListener("message", rememberScroll);
+  }, []);
 
   // Get filtered comparisons indices
   const getFilteredIndices = () => {
@@ -178,21 +139,27 @@ function BestOfNEvalsPage() {
     }
   }, [winnerFilter, filteredIndices, currentComparisonIndex]);
 
+  const handleVote = (index: number, outcome: Outcome) => {
+    setOutcomes(previous => previous.map((value, i) => i === index ? outcome : value));
+  };
+
   // Keyboard shortcuts
   useEffect(() => {
     const handleKeyPress = (e: KeyboardEvent) => {
-      if (evals.length === 0) return;
+      if (!filteredIndices.length || e.altKey || e.metaKey || e.ctrlKey || document.querySelector('[role="dialog"]') ||
+          (e.target instanceof HTMLElement && e.target.closest('input,select,textarea,[contenteditable="true"]'))) return;
 
-      switch (e.key) {
+      const key = /^Digit[1-9]$/.test(e.code) ? e.code.slice(5) : e.key;
+      switch (key) {
         case "ArrowLeft":
           e.preventDefault();
           setCurrentModelIndex((prev) =>
-            prev > 0 ? prev - 1 : folderNames.length - 1
+            prev > 0 ? prev - 1 : groupLabels.length - 1
           );
           break;
         case "ArrowRight":
           e.preventDefault();
-          setCurrentModelIndex((prev) => (prev + 1) % folderNames.length);
+          setCurrentModelIndex((prev) => (prev + 1) % groupLabels.length);
           break;
         case "ArrowUp":
           e.preventDefault();
@@ -210,10 +177,10 @@ function BestOfNEvalsPage() {
         case "6":
         case "7":
         case "8":
-        case "9":
+        case "9": {
           e.preventDefault();
-          const modelIndex = parseInt(e.key) - 1;
-          if (modelIndex < folderNames.length) {
+          const modelIndex = Number(key) - 1;
+          if (modelIndex < groupLabels.length) {
             if (e.shiftKey) {
               // Shift + number = switch to model tab
               setCurrentModelIndex(modelIndex);
@@ -223,40 +190,46 @@ function BestOfNEvalsPage() {
             }
           }
           break;
+        }
         case "t":
           e.preventDefault();
           handleVote(currentComparisonIndex, "tie");
           break;
         case "Tab":
           e.preventDefault();
-          setCurrentModelIndex((prev) => (prev + 1) % folderNames.length);
+          setCurrentModelIndex((prev) => (prev + 1) % groupLabels.length);
           break;
       }
     };
 
     window.addEventListener("keydown", handleKeyPress);
     return () => window.removeEventListener("keydown", handleKeyPress);
-  }, [currentComparisonIndex, evals.length, folderNames.length]);
+  });
 
-  // Add/remove folder input fields
-  const addFolderInput = () => {
-    setFolderPaths([...folderPaths, ""]);
+  const selectGroupFiles = (index: number, files: File[], label?: string) => {
+    setFileGroups(groups => groups.map((group, i) => i === index ? {...group, files, label: label || group.label} : group));
+    setErrorMessage("");
   };
 
-  const removeFolderInput = (index: number) => {
-    setFolderPaths(folderPaths.filter((_, i) => i !== index));
+  // Select output groups
+  const addGroup = () => {
+    setGroupKeys([...groupKeys, ""]);
   };
 
-  const updateFolderPath = (index: number, value: string) => {
-    const newPaths = [...folderPaths];
+  const removeGroup = (index: number) => {
+    setGroupKeys(groupKeys.filter((_, i) => i !== index));
+  };
+
+  const updateGroup = (index: number, value: string) => {
+    const newPaths = [...groupKeys];
     newPaths[index] = value;
-    setFolderPaths(newPaths);
+    setGroupKeys(newPaths);
   };
 
   // Calculate statistics for N models
   const calculateStats = () => {
     const totalVotes = outcomes.filter((o) => o !== null).length;
-    const stats = folderNames.map((name, index) => {
+    const stats = groupLabels.map((name, index) => {
       const wins = outcomes.filter((o) => o === index).length;
       const percentage = totalVotes
         ? ((wins / totalVotes) * 100).toFixed(2)
@@ -272,65 +245,52 @@ function BestOfNEvalsPage() {
   };
 
   const loadEvals = async () => {
-    if (folderPaths.some((path) => !path)) {
-      alert("Please select all folder paths");
-      return;
-    }
-
+    if (source === "runs" && (!scope || groupKeys.some(key => !key))) return;
     setIsLoading(true);
+    setErrorMessage("");
     try {
-      const queryParams = new URLSearchParams();
-      folderPaths.forEach((path, index) => {
-        queryParams.append(`folder${index + 1}`, path);
-      });
-
-      const response = await fetch(
-        `${HTTP_BACKEND_URL}/best-of-n-evals?${queryParams}`
-      );
-      const data: BestOfNEvalsResponse = await response.json();
-
-      console.log(data.evals);
-
-      setEvals(data.evals);
-      setOutcomes(new Array(data.evals.length).fill(null));
-      setFolderNames(data.folder_names);
+      const { inputs, labels } = source === "files"
+        ? await readEvalFiles(references, fileGroups)
+        : await evaluationData(scope!).compareGroups(groupKeys);
+      if (scope?.signal.aborted) return;
+      if (!inputs.length) {
+        setErrorMessage("These groups have no completed inputs in common.");
+        return;
+      }
+      setEvals(inputs);
+      setOutcomes(inputs.map(() => null));
+      setGroupLabels(labels);
       setCurrentComparisonIndex(0);
       setCurrentModelIndex(0);
-      // Reset iframe refs
-      iframeRefs.current = [];
+      setWinnerFilter("all");
+      setShowResults(false);
     } catch (error) {
-      console.error("Error loading evals:", error);
-      alert(
-        "Error loading evals. Please check the folder paths and try again."
-      );
+      if (!scope?.signal.aborted) setErrorMessage(error instanceof Error ? error.message : String(error));
     } finally {
       setIsLoading(false);
     }
   };
 
-  const handleVote = (index: number, outcome: Outcome) => {
-    const newOutcomes = [...outcomes];
-    newOutcomes[index] = outcome;
-    setOutcomes(newOutcomes);
-  };
-
   const stats = calculateStats();
-  const currentEval = evals[currentComparisonIndex];
+  const currentEval = filteredIndices.includes(currentComparisonIndex) ? evals[currentComparisonIndex] : null;
 
   // Copy results as CSV to clipboard
-  const copyResultsAsCSV = async () => {
-    const rows: string[] = [];
+  const resultsCSV = () => {
+    const rows = ["Model,Wins,Percentage"];
 
     // Add summary statistics only
     stats.stats.forEach((stat) => {
-      rows.push(`${stat.name}\t${stat.wins}\t${stat.percentage}%`);
+      rows.push(`"${stat.name.replaceAll('"', '""')}",${stat.wins},${stat.percentage}%`);
     });
     if (stats.ties > 0) {
-      rows.push(`Ties\t${stats.ties}\t${stats.tiePercentage}%`);
+      rows.push(`Ties,${stats.ties},${stats.tiePercentage}%`);
     }
 
-    const csvContent = rows.join("\n");
+    return rows.join("\r\n");
+  };
 
+  const copyResultsAsCSV = async () => {
+    const csvContent = resultsCSV();
     try {
       await navigator.clipboard.writeText(csvContent);
     } catch (err) {
@@ -351,24 +311,18 @@ function BestOfNEvalsPage() {
         {evals.length === 0 ? (
           /* Setup Section */
           <div className="flex flex-col gap-4 max-w-5xl mx-auto px-6">
+            {source === "runs" && !scope && <p role="status">Reconnect to Nimi to load saved evaluation outputs.</p>}
+            {errorMessage && <p role="alert">{errorMessage}</p>}
+            {source === "runs" && scope && groupsLoaded && !availableGroups.length && <p>Complete a batch on Run Evals to compare its outputs here.</p>}
             <div className="flex items-center justify-between mb-2">
               <h2 className="text-xl font-semibold text-gray-200">
                 Configure Model Comparison
               </h2>
-              <button
-                onClick={async () => {
-                  try {
-                    const response = await fetch(
-                      `${HTTP_BACKEND_URL}/output_folders`
-                    );
-                    const folders: OutputFolder[] = await response.json();
-                    setAvailableFolders(folders);
-                  } catch (error) {
-                    console.error("Error fetching folders:", error);
-                  }
-                }}
+              {source === "runs" && <button
+                onClick={() => setRefresh(value => value + 1)}
+                disabled={!scope}
                 className="bg-gray-600 hover:bg-gray-700 text-white px-3 py-1.5 rounded-lg text-sm transition-colors flex items-center gap-2"
-                title="Refresh folder list"
+                title="Refresh output groups"
               >
                 <svg
                   className="w-4 h-4"
@@ -384,10 +338,51 @@ function BestOfNEvalsPage() {
                   />
                 </svg>
                 Refresh
-              </button>
+              </button>}
             </div>
-            <div className="space-y-3">
-              {folderPaths.map((path, index) => (
+            <label className="flex items-center gap-2">
+              Compare outputs from
+              <select className="rounded bg-gray-700 p-2" value={source} onChange={event => {
+                setSource(event.target.value === "files" ? "files" : "runs");
+                setErrorMessage("");
+              }}>
+                <option value="runs">Saved evaluation runs</option>
+                <option value="files">Local HTML files</option>
+              </select>
+            </label>
+            {source === "files" ? <div className="space-y-3">
+              <label className="block">Reference images or text briefs
+                <input type="file" multiple accept=".png,.jpeg,.jpg,.webp,.gif,.txt,.md" className="block"
+                  onChange={event => setReferences(Array.from(event.currentTarget.files ?? []))}/>
+              </label>
+              <p className="text-sm text-gray-300">Choose self-contained HTML with images embedded. A reference named home.png matches home.html or home_1.html. Select one output per reference in each group.</p>
+              {fileGroups.map((group, index) => <fieldset key={index} className="flex flex-wrap items-center gap-2">
+                <legend>Output group {index + 1}</legend>
+                <input className="bg-gray-700 p-1 rounded" aria-label={`Name of group ${index + 1}`} value={group.label}
+                  onChange={event => setFileGroups(fileGroups.map((item, i) => i === index ? {...item, label: event.target.value} : item))}/>
+                <label className="cursor-pointer rounded bg-gray-700 px-2 py-1 focus-within:ring">
+                  Select HTML files
+                  <input type="file" multiple accept=".html,.htm" aria-label={`HTML files for group ${index + 1}`} className="sr-only"
+                    onChange={event => {
+                      selectGroupFiles(index, Array.from(event.currentTarget.files ?? []));
+                      event.currentTarget.value = "";
+                    }}/>
+                </label>
+                <label className="cursor-pointer rounded bg-gray-700 px-2 py-1 focus-within:ring">
+                  Select folder
+                  <input type="file" webkitdirectory="" multiple aria-label={`HTML folder for group ${index + 1}`} className="sr-only"
+                    onChange={event => {
+                      const entries = Array.from(event.currentTarget.files ?? []);
+                      const files = entries.filter(file => file.webkitRelativePath.split("/").length === 2 && /\.html?$/i.test(file.name));
+                      selectGroupFiles(index, files, entries[0]?.webkitRelativePath.split("/")[0]);
+                      event.currentTarget.value = "";
+                    }}/>
+                </label>
+                <span>{group.files.length} HTML files selected</span>
+                {index > 0 && <button type="button" onClick={() => setFileGroups(fileGroups.filter((_, i) => i !== index))}>Remove group</button>}
+              </fieldset>)}
+            </div> : <div className="space-y-3">
+              {groupKeys.map((path, index) => (
                 <div key={index} className="relative">
                   <div className="flex items-center gap-2">
                     <span className="text-sm text-gray-400 font-medium w-16">
@@ -395,20 +390,21 @@ function BestOfNEvalsPage() {
                     </span>
                     <div className="flex-1 relative">
                       <select
+                        aria-label={`Output group ${index + 1}`}
                         value={path}
                         onChange={(e) =>
-                          updateFolderPath(index, e.target.value)
+                          updateGroup(index, e.target.value)
                         }
                         className="w-full px-4 py-3 pr-10 rounded-lg bg-gray-700 text-white border border-gray-600 focus:border-blue-500 focus:outline-none transition-colors text-sm appearance-none cursor-pointer"
                       >
-                        <option value="">Select a folder...</option>
-                        {availableFolders.map((folder) => (
+                        <option value="">Choose an output group…</option>
+                        {availableGroups.map((group) => (
                           <option
-                            key={folder.path}
-                            value={folder.path}
-                            title={folder.name}
+                            key={group.key}
+                            value={group.key}
+                            disabled={groupKeys.some((key, i) => i !== index && key === group.key)}
                           >
-                            {folder.name}
+                            {group.label}
                           </option>
                         ))}
                       </select>
@@ -430,7 +426,7 @@ function BestOfNEvalsPage() {
                     </div>
                     {index > 0 && (
                       <button
-                        onClick={() => removeFolderInput(index)}
+                        onClick={() => removeGroup(index)}
                         className="bg-red-500 hover:bg-red-600 px-3 py-3 rounded-lg transition-colors"
                         title="Remove model"
                       >
@@ -452,10 +448,10 @@ function BestOfNEvalsPage() {
                   </div>
                 </div>
               ))}
-            </div>
+            </div>}
             <div className="flex gap-3 justify-center mt-6">
               <button
-                onClick={addFolderInput}
+                onClick={() => source === "runs" ? addGroup() : setFileGroups([...fileGroups, {label: `Group ${fileGroups.length + 1}`, files: []}])}
                 className="bg-gray-600 hover:bg-gray-700 text-white px-5 py-2.5 rounded-lg text-sm font-medium transition-colors flex items-center gap-2"
               >
                 <svg
@@ -471,11 +467,11 @@ function BestOfNEvalsPage() {
                     d="M12 4v16m8-8H4"
                   />
                 </svg>
-                Add Model
+                Add output group
               </button>
               <button
                 onClick={loadEvals}
-                disabled={isLoading || folderPaths.some((p) => !p)}
+                disabled={isLoading || (source === "runs" ? !scope || groupKeys.some(key => !key) : !references.length || fileGroups.some(group => !group.files.length || !group.label.trim()))}
                 className="bg-blue-600 hover:bg-blue-700 disabled:bg-gray-600 disabled:cursor-not-allowed text-white px-8 py-2.5 rounded-lg text-sm font-medium transition-colors flex items-center gap-2"
               >
                 {isLoading ? (
@@ -535,7 +531,7 @@ function BestOfNEvalsPage() {
                   onClick={() => {
                     setEvals([]);
                     setOutcomes([]);
-                    setFolderNames([]);
+                    setGroupLabels([]);
                     setCurrentComparisonIndex(0);
                     setCurrentModelIndex(0);
                   }}
@@ -560,7 +556,7 @@ function BestOfNEvalsPage() {
                 <div className="flex items-center bg-gray-700 rounded-lg">
                   <button
                     onClick={goToPrevious}
-                    disabled={currentComparisonIndex === 0}
+                    disabled={filteredIndices.indexOf(currentComparisonIndex) <= 0}
                     className="px-2.5 py-1 rounded-l-lg hover:bg-gray-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                     title="Previous comparison (↑)"
                   >
@@ -609,7 +605,7 @@ function BestOfNEvalsPage() {
 
                   <button
                     onClick={goToNext}
-                    disabled={currentComparisonIndex === evals.length - 1}
+                    disabled={filteredIndices.indexOf(currentComparisonIndex) >= filteredIndices.length - 1}
                     className="px-2.5 py-1 rounded-r-lg hover:bg-gray-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                     title="Next comparison (↓)"
                   >
@@ -708,7 +704,7 @@ function BestOfNEvalsPage() {
                   className="px-2 py-1 bg-gray-700 text-white text-xs rounded-lg border border-gray-600 focus:border-blue-500 focus:outline-none"
                 >
                   <option value="all">All Comparisons</option>
-                  {folderNames.map((name, index) => (
+                  {groupLabels.map((name, index) => (
                     <option key={index} value={index}>
                       {name} Wins
                     </option>
@@ -728,6 +724,8 @@ function BestOfNEvalsPage() {
                       >
                         Copy CSV
                       </button>
+                      <a className="text-xs px-2 py-0.5 bg-blue-600 hover:bg-blue-700 text-white rounded"
+                        download="evaluation-votes.csv" href={`data:text/csv;charset=utf-8,${encodeURIComponent(resultsCSV())}`}>Download CSV</a>
                     </div>
                     <table className="text-xs w-full">
                       <thead>
@@ -770,7 +768,7 @@ function BestOfNEvalsPage() {
 
               {/* Right: Quick help */}
               <div className="text-xs text-gray-400">
-                ↑↓ nav | ←→ switch | 1-{folderNames.length} vote | T tie
+                ↑↓ nav | ←→ switch | 1-{groupLabels.length} vote | T tie
               </div>
             </div>
           </div>
@@ -778,6 +776,7 @@ function BestOfNEvalsPage() {
       </div>
 
       {/* Single Comparison View */}
+      {evals.length > 0 && !currentEval && <p className="p-3">No votes match this filter.</p>}
       {currentEval && (
         <div className="bg-gray-50 min-h-screen">
           <div className="flex gap-4 p-3 max-w-full">
@@ -799,15 +798,16 @@ function BestOfNEvalsPage() {
                         d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"
                       />
                     </svg>
-                    Reference Image
+                    {currentEval.filename}
                   </h3>
                 </div>
-                <div className="w-full h-[calc(100vh-200px)] flex items-center justify-center bg-gray-50 p-2">
-                  <img
-                    src={currentEval.input}
+                <div className="w-full h-[calc(100vh-200px)] flex flex-col gap-3 overflow-auto items-center justify-center bg-gray-50 p-2">
+                  {currentEval.image && <img
+                    src={currentEval.image}
                     alt={`Input for comparison ${currentComparisonIndex + 1}`}
-                    className="max-w-full max-h-full object-contain rounded shadow-sm"
-                  />
+                    className="max-w-full min-h-0 object-contain rounded shadow-sm"
+                  />}
+                  {currentEval.brief && <p className="whitespace-pre-wrap text-sm text-gray-800">{currentEval.brief}</p>}
                 </div>
               </div>
             </div>
@@ -817,7 +817,7 @@ function BestOfNEvalsPage() {
               {/* Compact Model Tabs with Inline Voting */}
               <div className="bg-white rounded-t-lg shadow-sm border-b border-gray-200">
                 <div className="flex items-center">
-                  {folderNames.map((name, index) => (
+                  {groupLabels.map((name, index) => (
                     <div key={index} className="flex-1 flex items-center">
                       <button
                         onClick={() => setCurrentModelIndex(index)}
@@ -867,11 +867,15 @@ function BestOfNEvalsPage() {
               <div className="bg-white shadow-lg overflow-hidden">
                 <div className="bg-gray-50 px-3 py-1.5 border-b border-gray-200 flex items-center justify-between">
                   <span className="text-xs text-gray-600 font-medium">
-                    {folderNames[currentModelIndex]} Output
+                    {groupLabels[currentModelIndex]} Output
                     {outcomes[currentComparisonIndex] === currentModelIndex && (
                       <span className="ml-2 text-green-600">✓ Winner</span>
                     )}
                   </span>
+                  <Dialog>
+                    <DialogTrigger asChild><button className="text-xs text-gray-700 px-2">View HTML</button></DialogTrigger>
+                    <DialogContent><pre className="max-h-[75vh] overflow-auto whitespace-pre-wrap text-xs">{currentEval.outputs[currentModelIndex]}</pre></DialogContent>
+                  </Dialog>
                   <Dialog>
                     <DialogTrigger asChild>
                       <button
@@ -901,10 +905,11 @@ function BestOfNEvalsPage() {
                     <DialogContent className="w-[95vw] max-w-[95vw] h-[95vh] max-h-[95vh] bg-gray-900">
                       <div className="absolute top-4 left-4 bg-black/80 backdrop-blur text-white px-3 py-2 rounded-lg z-10">
                         <span className="font-semibold">
-                          {folderNames[currentModelIndex]}
+                          {groupLabels[currentModelIndex]}
                         </span>
                       </div>
                       <iframe
+                        sandbox="allow-scripts"
                         srcDoc={selectedHtml}
                         className="w-full h-full rounded-lg"
                       ></iframe>
@@ -913,10 +918,12 @@ function BestOfNEvalsPage() {
                 </div>
                 <div className="relative bg-gray-50">
                   <iframe
-                    ref={(el) => {
-                      iframeRefs.current[currentModelIndex] = el;
-                    }}
-                    srcDoc={currentEval.outputs[currentModelIndex]}
+                    ref={iframeRef}
+                    key={`${currentComparisonIndex}-${currentModelIndex}`}
+                    title={`${groupLabels[currentModelIndex]} preview`}
+                    onLoad={() => iframeRef.current?.contentWindow?.postMessage({ type: "preview-scroll", ...scrollPosition.current }, "*")}
+                    sandbox="allow-scripts"
+                    srcDoc={scrollDocument(currentEval.outputs[currentModelIndex])}
                     className="w-full h-[calc(100vh-200px)]"
                     style={{ colorScheme: "light" }}
                   ></iframe>

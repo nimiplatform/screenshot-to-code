@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import toast from "react-hot-toast";
-import { useSearchParams } from "react-router-dom";
+
+import { Link, useSearchParams } from "react-router-dom";
 import {
   BsBoxArrowUpRight,
   BsChevronDown,
@@ -10,54 +10,11 @@ import {
   BsPinAngleFill,
 } from "react-icons/bs";
 
-import { HTTP_BACKEND_URL } from "../../config";
+import type { NimiAppScope } from "@nimiplatform/kit/auth/app";
+import { evaluationData, type EvalSession, type MatrixRun, type SessionMatrix } from "../../lib/evaluations";
+import { openIsolatedPreview } from "../preview/open-preview";
 import EvalNavigation from "./EvalNavigation";
 import { formatCost, formatMs } from "./report-format";
-
-interface EvalSession {
-  session_id: string;
-  name: string;
-  eval_set: string;
-  created_at: string;
-  is_active: boolean;
-}
-
-interface MatrixRun {
-  run_id: string;
-  status: string;
-  source: "eval" | "ui";
-  total_duration_ms: number | null;
-  total_cost_usd: number | null;
-  created_at: string;
-  is_stale: boolean;
-}
-
-interface MatrixCell {
-  filename: string;
-  model: string;
-  runs: MatrixRun[];
-}
-
-interface MatrixRow {
-  filename: string;
-  sha256: string | null;
-  image_url: string | null;
-  title: string | null;
-  brief: string | null;
-}
-
-interface SessionMatrix {
-  session: EvalSession;
-  eval_set: { name: string } | null;
-  set_missing: boolean;
-  rows: MatrixRow[];
-  models: string[];
-  model_notes: Record<string, string>;
-  cells: MatrixCell[];
-  unmatched_run_count: number;
-  // The current production default set for this session's input kind.
-  default_models: string[];
-}
 
 // Stable chip colors so a model keeps its hue as you toggle selections.
 const MODEL_COLORS = [
@@ -78,17 +35,8 @@ function shortModelName(model: string): string {
     .replace(" effort)", ")");
 }
 
-const CONTROLS_COLLAPSED_KEY = "evalCompare.controlsCollapsed";
-
-function readControlsCollapsed(): boolean {
-  try {
-    return window.localStorage.getItem(CONTROLS_COLLAPSED_KEY) === "1";
-  } catch {
-    return false;
-  }
-}
-
-function EvalComparePage() {
+function EvalComparePage({scope}:{scope:NimiAppScope|null}) {
+  const data=useMemo(() => scope && evaluationData(scope),[scope]);
   const [searchParams, setSearchParams] = useSearchParams();
   const [sessions, setSessions] = useState<EvalSession[]>([]);
   const [matrix, setMatrix] = useState<SessionMatrix | null>(null);
@@ -96,25 +44,10 @@ function EvalComparePage() {
   const [imageIndex, setImageIndex] = useState(0);
   // 0 = source screenshot, 1..N = selected models in order.
   const [paneIndex, setPaneIndex] = useState(1);
-  const [connectionFailed, setConnectionFailed] = useState(false);
-  // Collapsing hides the eval nav and model chips so the output fills the screen.
-  const [controlsCollapsed, setControlsCollapsed] = useState(
-    readControlsCollapsed
-  );
-
-  const toggleControls = useCallback(() => {
-    setControlsCollapsed((current) => {
-      const next = !current;
-      try {
-        window.localStorage.setItem(CONTROLS_COLLAPSED_KEY, next ? "1" : "0");
-      } catch {
-        // Storage unavailable; the toggle still works for this page view.
-      }
-      return next;
-    });
-  }, []);
-  const [retryTick, setRetryTick] = useState(0);
-
+  const [error,setError]=useState("");
+  const [controlsCollapsed,setControlsCollapsed]=useState(false);
+  const toggleControls=useCallback(() => setControlsCollapsed(value => !value),[]);
+  const [retryTick,setRetryTick]=useState(0);
   const sessionId = searchParams.get("session");
 
   const bestRunFor = useCallback(
@@ -159,87 +92,29 @@ function EvalComparePage() {
     ];
   }, [currentImage, matrix, selectedModels, bestRunFor]);
 
-  const fetchSessions = useCallback(async () => {
-    try {
-      const response = await fetch(`${HTTP_BACKEND_URL}/eval-sessions`);
-      const data = await response.json();
-      setSessions(data.sessions);
-      setConnectionFailed(false);
-      return data.sessions as EvalSession[];
-    } catch (error) {
-      console.error("Error fetching sessions", error);
-      setConnectionFailed(true);
-      return [];
-    }
-  }, []);
-
-  const loadMatrix = useCallback(
-    async (id: string) => {
-      try {
-        const response = await fetch(
-          `${HTTP_BACKEND_URL}/eval-sessions/${encodeURIComponent(id)}/matrix`
-        );
-        if (!response.ok) throw new Error("Request failed");
-        const data: SessionMatrix = await response.json();
-        setMatrix(data);
-        // Start from the production defaults; after that the selection is
-        // the user's. With no defaults in the session, fall back to the first
-        // two models that actually have runs.
-        const defaults = data.default_models.filter((m) =>
-          data.models.includes(m)
-        );
-        setSelectedModels((current) => {
-          const kept = current.filter((m) => data.models.includes(m));
-          if (kept.length > 0) return kept;
-          return defaults.length > 0 ? defaults : data.models.slice(0, 2);
-        });
-        setImageIndex(0);
-        setPaneIndex(1);
-      } catch (error) {
-        console.error("Error loading matrix", error);
-        toast.error("Failed to load session data.");
-      }
-    },
-    []
-  );
-
   useEffect(() => {
-    fetchSessions().then((loaded) => {
-      const target =
-        (sessionId && loaded.find((s) => s.session_id === sessionId)) ||
-        loaded.find((s) => s.is_active) ||
-        loaded[0];
-      if (target) {
-        if (target.session_id !== sessionId) {
-          setSearchParams({ session: target.session_id }, { replace: true });
-        }
-        loadMatrix(target.session_id);
-      }
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  useEffect(() => {
-    if (!connectionFailed) return;
-    const timer = window.setTimeout(() => {
-      setRetryTick((n) => n + 1);
-      fetchSessions().then((loaded) => {
-        if (loaded.length === 0) return;
-        const target =
-          (sessionId && loaded.find((s) => s.session_id === sessionId)) ||
-          loaded.find((s) => s.is_active) ||
-          loaded[0];
-        if (target && !matrix) loadMatrix(target.session_id);
+    if (!data || !scope) return;
+    let live=true;
+    async function load() {
+      const sessions=await data!.listSessions();
+      if (!live || scope!.signal.aborted) return;
+      setSessions(sessions);
+      const session=sessions.find(s => s.session_id===sessionId) ?? sessions.find(s => s.is_active) ?? sessions[0];
+      if (!session) {setMatrix(null);return;}
+      const matrix=await data!.matrix(session.session_id);
+      if (!live || scope!.signal.aborted) return;
+      setMatrix(matrix);setError("");
+      setSelectedModels(current => {
+        const kept=current.filter(model => matrix.models.includes(model));
+        return kept.length ? kept : matrix.default_models.length ? matrix.default_models : matrix.models.slice(0,2);
       });
-    }, 2500);
-    return () => window.clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [connectionFailed, retryTick]);
-
-  const switchSession = (id: string) => {
-    setSearchParams({ session: id }, { replace: true });
-    setMatrix(null);
-    loadMatrix(id);
+      setImageIndex(0);setPaneIndex(1);
+    }
+    load().catch(err => {if(live){setError(String(err));setMatrix(null);}});
+    return () => {live=false;};
+  },[data,scope,sessionId,retryTick]);
+  const switchSession = (id:string) => {
+    setMatrix(null);setSearchParams({session:id},{replace:true});
   };
 
   const isDefaultModel = useCallback(
@@ -428,27 +303,13 @@ function EvalComparePage() {
 
             {activePane?.run && (
               <span className="ml-auto flex items-center gap-2">
-                <a
-                  href={`/evals/agent-runs?run=${encodeURIComponent(
-                    activePane.run.run_id
-                  )}`}
-                  target="_blank"
-                  rel="noreferrer"
+                {activePane.run.journalId && <Link
+                  to={`/evals/agent-runs?run=${encodeURIComponent(activePane.run.journalId)}`}
                   className="rounded-md border border-zinc-700 px-2 py-1 text-zinc-300 hover:bg-zinc-800"
-                >
-                  Run details
-                </a>
-                <a
-                  href={`${HTTP_BACKEND_URL}/agent-runs/${encodeURIComponent(
-                    activePane.run.run_id
-                  )}/output`}
-                  target="_blank"
-                  rel="noreferrer"
+                >Run details</Link>}
+                <button onClick={() => openIsolatedPreview(activePane.run!.html)}
                   className="rounded-md border border-zinc-700 p-1.5 text-zinc-300 hover:bg-zinc-800"
-                  title="Open output in new tab"
-                >
-                  <BsBoxArrowUpRight />
-                </a>
+                  title="Open output"><BsBoxArrowUpRight /></button>
               </span>
             )}
           </div>
@@ -457,7 +318,7 @@ function EvalComparePage() {
         <div className="relative min-h-0 flex-1 overflow-hidden rounded-xl border border-zinc-800 bg-white">
           {!matrix && (
             <p className="py-8 text-center text-sm text-zinc-500">
-              {connectionFailed ? "Backend unreachable — retrying…" : "Loading…"}
+              {error || (!data ? "Reconnect to load saved evaluations." : "Choose a session with completed runs.")} <button onClick={() => setRetryTick(n => n+1)}>Refresh</button>
             </p>
           )}
           {matrix && images.length === 0 && (
@@ -480,7 +341,7 @@ function EvalComparePage() {
                   >
                     {currentImage.image_url ? (
                       <img
-                        src={`${HTTP_BACKEND_URL}${currentImage.image_url}`}
+                        src={currentImage.image_url}
                         alt={currentImage.filename}
                         className="w-full"
                       />
@@ -503,10 +364,8 @@ function EvalComparePage() {
               return (
                 <iframe
                   key={pane.run!.run_id}
-                  title={`${pane.model} output`}
-                  src={`${HTTP_BACKEND_URL}/agent-runs/${encodeURIComponent(
-                    pane.run!.run_id
-                  )}/output`}
+                  title={`${pane.model} output`} sandbox="allow-scripts"
+                  srcDoc={pane.run!.html}
                   className={`absolute inset-0 h-full w-full bg-white ${
                     isActive ? "visible" : "invisible"
                   }`}

@@ -114,7 +114,6 @@ function UnifiedInputPane({
         <TabsContent value="url" className="mt-0">
           <UrlTab
             doCreate={doCreate}
-            screenshotOneApiKey={settings.screenshotOneApiKey}
             stack={settings.generatedCodeConfig}
             setStack={setStack}
             designSystem={designSystemSelectorProps}

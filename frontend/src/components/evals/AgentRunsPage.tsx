@@ -3,12 +3,13 @@ import toast from "react-hot-toast";
 import { BsBoxArrowUpRight } from "react-icons/bs";
 import { useSearchParams } from "react-router-dom";
 
-import { HTTP_BACKEND_URL } from "../../config";
+import type { NimiAppScope } from '@nimiplatform/kit/auth/app';
+import { runRecords, type AgentRunSummary, type AgentRunRecord } from '../../lib/run-journal';
+import { openIsolatedPreview } from '../preview/open-preview';
 import EvalNavigation from "./EvalNavigation";
 import AgentRunTimeline, {
   ExpandMode,
   ExpandSignal,
-  RunEvent,
   TimelineViewMode,
 } from "./agent-run-timeline";
 import { LightboxProvider } from "./image-lightbox";
@@ -19,51 +20,6 @@ import {
   formatTimestamp,
   providerBadgeClass,
 } from "./report-format";
-
-interface AgentRunSummary {
-  run_id: string;
-  generation_id: string;
-  variant_index: number;
-  entry_point: string;
-  provider: string | null;
-  model: string | null;
-  api_model_name: string | null;
-  stack: string | null;
-  input_mode: string | null;
-  generation_type: string | null;
-  status: string;
-  error: string | null;
-  created_at: string;
-  completed_at: string | null;
-  total_duration_ms: number | null;
-  llm_time_ms: number | null;
-  tool_time_ms: number | null;
-  num_llm_calls: number;
-  num_tool_calls: number;
-  input_tokens: number | null;
-  output_tokens: number | null;
-  cache_read_tokens: number | null;
-  cache_write_tokens: number | null;
-  total_tokens: number | null;
-  total_cost_usd: number | null;
-  has_unpriced_calls: boolean;
-  size_bytes: number | null;
-  eval_session: string | null;
-  eval_set: string | null;
-  input_file: string | null;
-  input_image_sha256: string | null;
-}
-
-interface AgentRunListResponse {
-  runs: AgentRunSummary[];
-  total_size_bytes: number;
-  runs_directory: string;
-}
-
-interface AgentRunDetailResponse {
-  run: AgentRunSummary;
-  events: RunEvent[];
-}
 
 interface GenerationGroup {
   generationId: string;
@@ -107,10 +63,6 @@ function statusDotClass(status: string): string {
   return "bg-amber-400 animate-pulse";
 }
 
-function runOutputUrl(runId: string): string {
-  return `${HTTP_BACKEND_URL}/agent-runs/${encodeURIComponent(runId)}/output`;
-}
-
 function StatChip({ label, value }: { label: string; value: string }) {
   return (
     <span className="whitespace-nowrap">
@@ -121,16 +73,11 @@ function StatChip({ label, value }: { label: string; value: string }) {
 }
 
 function SummaryStats({ run }: { run: AgentRunSummary }) {
-  const costLabel =
-    formatCost(run.total_cost_usd) + (run.has_unpriced_calls ? "*" : "");
+  const costLabel = formatCost(run.total_cost_usd);
   return (
     <div
       className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-xs"
-      title={
-        run.has_unpriced_calls
-          ? "* some calls had no pricing entry; the true cost is higher"
-          : undefined
-      }
+      title="A dash means this measurement was not reported."
     >
       <StatChip label="cost" value={costLabel} />
       <StatChip label="total" value={formatMs(run.total_duration_ms)} />
@@ -138,27 +85,28 @@ function SummaryStats({ run }: { run: AgentRunSummary }) {
       <StatChip label="tools" value={formatMs(run.tool_time_ms)} />
       <StatChip label="llm calls" value={String(run.num_llm_calls)} />
       <StatChip label="tool calls" value={String(run.num_tool_calls)} />
-      <StatChip label="in" value={(run.input_tokens ?? 0).toLocaleString()} />
-      <StatChip label="out" value={(run.output_tokens ?? 0).toLocaleString()} />
+      <StatChip label="in" value={run.input_tokens?.toLocaleString() ?? '—'} />
+      <StatChip label="out" value={run.output_tokens?.toLocaleString() ?? '—'} />
       <StatChip
         label="cache read"
-        value={(run.cache_read_tokens ?? 0).toLocaleString()}
+        value={run.cache_read_tokens?.toLocaleString() ?? '—'}
       />
       <StatChip
         label="total tok"
-        value={(run.total_tokens ?? 0).toLocaleString()}
+        value={run.total_tokens?.toLocaleString() ?? '—'}
       />
     </div>
   );
 }
 
-function AgentRunsPage() {
+function AgentRunsPage({scope}:{scope:NimiAppScope|null}) {
+  const store=useMemo(()=>scope && runRecords(scope),[scope]);
   const [searchParams, setSearchParams] = useSearchParams();
   const [runs, setRuns] = useState<AgentRunSummary[]>([]);
   const [totalSizeBytes, setTotalSizeBytes] = useState(0);
   const [runsDirectory, setRunsDirectory] = useState("");
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
-  const [detail, setDetail] = useState<AgentRunDetailResponse | null>(null);
+  const [detail, setDetail] = useState<AgentRunRecord | null>(null);
   const [activeTab, setActiveTab] = useState<"timeline" | "output" | "raw">(
     "timeline"
   );
@@ -177,12 +125,13 @@ function AgentRunsPage() {
   const fetchRuns = useCallback(async (): Promise<AgentRunSummary[]> => {
     setIsLoadingList(true);
     try {
-      const response = await fetch(`${HTTP_BACKEND_URL}/agent-runs`);
-      const data: AgentRunListResponse = await response.json();
-      setRuns(data.runs);
-      setTotalSizeBytes(data.total_size_bytes);
-      setRunsDirectory(data.runs_directory);
-      return data.runs;
+      if (!scope || !store) throw new Error('Connect to read run history.');
+      const records = await store.list(); scope.signal.throwIfAborted();
+      const summaries = records.map(record => record.run);
+      setRuns(summaries);
+      setTotalSizeBytes(records.reduce((total,record)=>total+new TextEncoder().encode(JSON.stringify(record)).length,0));
+      setRunsDirectory('Nimi App storage · agent-runs');
+      return summaries;
     } catch (error) {
       console.error("Error fetching agent runs", error);
       toast.error("Failed to load agent runs.");
@@ -190,7 +139,7 @@ function AgentRunsPage() {
     } finally {
       setIsLoadingList(false);
     }
-  }, []);
+  }, [store, scope]);
 
   const openRun = useCallback(
     async (runId: string, withDeltas: boolean = false) => {
@@ -201,16 +150,10 @@ function AgentRunsPage() {
       setSearchParams({ run: runId }, { replace: true });
       setIsLoadingDetail(true);
       try {
-        const response = await fetch(
-          `${HTTP_BACKEND_URL}/agent-runs/${encodeURIComponent(
-            runId
-          )}?include_stream_deltas=${withDeltas}`
-        );
-        if (!response.ok) {
-          const data = await response.json();
-          throw new Error(data.detail || "Request failed");
-        }
-        setDetail(await response.json());
+        if (!scope || !store) throw new Error('Connect to read run history.');
+        const record = await store.read(runId); scope.signal.throwIfAborted();
+        if (!record) throw new Error('This run is no longer available.');
+        setDetail(withDeltas ? record : {...record, events:record.events.filter(e => e.type !== 'stream_delta')});
       } catch (error) {
         console.error("Error fetching run detail", error);
         setDetail(null);
@@ -219,11 +162,13 @@ function AgentRunsPage() {
         setIsLoadingDetail(false);
       }
     },
-    [setSearchParams]
+    [scope, store, setSearchParams]
   );
 
   useEffect(() => {
+    let active = true;
     fetchRuns().then((loadedRuns) => {
+      if (!active) return;
       // Deep link (?run=...) wins over the newest-run default so matrix
       // cells and shared URLs land on the intended run.
       const requestedRun = searchParams.get("run");
@@ -234,6 +179,7 @@ function AgentRunsPage() {
         openRun(groups[0].runs[0].run_id);
       }
     });
+    return () => { active = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fetchRuns, openRun]);
 
@@ -243,19 +189,10 @@ function AgentRunsPage() {
     }
     setIsPruning(true);
     try {
-      const response = await fetch(`${HTTP_BACKEND_URL}/agent-runs/prune`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ max_age_days: 7 }),
-      });
-      if (!response.ok) throw new Error("Prune request failed");
-      const data = await response.json();
-      toast.success(
-        `Pruned ${data.deleted_count} run${
-          data.deleted_count === 1 ? "" : "s"
-        }, freed ${formatBytes(data.freed_bytes)}.`,
-        { duration: 8000 }
-      );
+      if (!scope || !store) throw new Error('Connect to manage saved runs.');
+      const expired = runs.filter(r=>Date.parse(r.created_at)<Date.now()-7*86400000);
+      for (const run of expired) {scope.signal.throwIfAborted();await store.remove(run.run_id);}
+      toast.success(`Pruned ${expired.length} run(s).`);
       const refreshed = await fetchRuns();
       if (
         selectedRunId &&
@@ -319,11 +256,7 @@ function AgentRunsPage() {
             </div>
             {!isLoadingList && runs.length === 0 && (
               <p className="px-2 py-4 text-sm text-zinc-400">
-                No runs yet. Start the backend with{" "}
-                <code className="rounded bg-zinc-800 px-1 py-0.5">
-                  PROMPT_REPORTS_ENABLED=1
-                </code>{" "}
-                and generate some code.
+                No recorded runs yet. Enable run diagnostics in Settings or Run Evals before generating.
               </p>
             )}
             {generationGroups.map((group) => (
@@ -370,16 +303,7 @@ function AgentRunsPage() {
                       <span className="shrink-0 font-mono text-zinc-500">
                         {formatMs(run.total_duration_ms)}
                       </span>
-                      <a
-                        href={runOutputUrl(run.run_id)}
-                        target="_blank"
-                        rel="noreferrer"
-                        onClick={(e) => e.stopPropagation()}
-                        title="Open captured HTML in a new tab"
-                        className="shrink-0 rounded p-1 text-zinc-500 hover:bg-zinc-700 hover:text-zinc-200"
-                      >
-                        <BsBoxArrowUpRight />
-                      </a>
+
                     </div>
                   ))}
                 </div>
@@ -418,14 +342,13 @@ function AgentRunsPage() {
                     {selectedRun.variant_index} ·{" "}
                     {formatTimestamp(selectedRun.created_at)}
                   </span>
-                  <a
-                    href={runOutputUrl(selectedRun.run_id)}
-                    target="_blank"
-                    rel="noreferrer"
+                  <button
+                    disabled={!detail.html}
+                    onClick={()=>openIsolatedPreview(detail.html)}
                     className="ml-auto flex items-center gap-1.5 rounded-md border border-zinc-700 px-2 py-1 text-zinc-300 transition-colors hover:bg-zinc-800"
                   >
                     <BsBoxArrowUpRight /> Open HTML
-                  </a>
+                  </button>
                 </div>
 
                 {selectedRun.status === "failed" && (
@@ -525,8 +448,8 @@ function AgentRunsPage() {
                 )}
                 {activeTab === "output" && (
                   <iframe
-                    title="Captured final output"
-                    src={runOutputUrl(selectedRunId)}
+                    title="Captured final output" sandbox="allow-scripts"
+                    srcDoc={detail.html}
                     className="h-[75vh] w-full rounded-xl border border-zinc-800 bg-white"
                   />
                 )}

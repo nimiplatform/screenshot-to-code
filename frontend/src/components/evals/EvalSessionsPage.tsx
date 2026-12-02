@@ -1,67 +1,18 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import toast from "react-hot-toast";
 import { useNavigate } from "react-router-dom";
 import { BsBoxArrowUpRight, BsGripVertical } from "react-icons/bs";
 
-import { HTTP_BACKEND_URL } from "../../config";
+import type { NimiAppScope } from "@nimiplatform/kit/auth/app";
+import { evaluationData, type EvalSet, type EvalSession, type MatrixRun, type MatrixCell, type SessionMatrix } from "../../lib/evaluations";
+import { openIsolatedPreview } from "../preview/open-preview";
 import EvalNavigation from "./EvalNavigation";
 import { formatCost, formatMs, formatTimestamp } from "./report-format";
 
-interface EvalSetSummary {
-  name: string;
-  display_name: string;
-  created_at: string | null;
-  notes: string;
-  image_count: number;
-}
-
-interface EvalSession {
-  session_id: string;
-  name: string;
-  eval_set: string;
-  created_at: string;
-  is_active: boolean;
-}
-
-interface MatrixRun {
-  run_id: string;
-  status: string;
-  source: "eval" | "ui";
-  total_duration_ms: number | null;
-  total_cost_usd: number | null;
-  created_at: string;
-  is_stale: boolean;
-}
-
-interface MatrixCell {
-  filename: string;
-  model: string;
-  runs: MatrixRun[];
-}
-
-interface MatrixRow {
-  filename: string;
-  sha256: string | null;
-  image_url: string | null;
-  title: string | null;
-  brief: string | null;
-}
-
-interface SessionMatrix {
-  session: EvalSession;
-  eval_set: EvalSetSummary | null;
-  set_missing: boolean;
-  rows: MatrixRow[];
-  models: string[];
-  model_notes: Record<string, string>;
-  cells: MatrixCell[];
-  unmatched_run_count: number;
-}
-
-function statusDotClass(status: string, isStale: boolean): string {
+function statusDotClass(status: string): string {
   if (status === "completed") return "bg-emerald-400";
   if (status === "failed") return "bg-red-400";
-  return isStale ? "bg-zinc-500" : "bg-amber-400 animate-pulse";
+  return "bg-amber-400";
 }
 
 function CellFace({
@@ -69,7 +20,7 @@ function CellFace({
   onOpenRun,
 }: {
   runs: MatrixRun[];
-  onOpenRun: (runId: string) => void;
+  onOpenRun: (run: MatrixRun) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
   const newest = runs[0];
@@ -78,18 +29,17 @@ function CellFace({
   return (
     <div className="flex flex-col gap-1">
       <div
-        onClick={() => onOpenRun(newest.run_id)}
+        onClick={() => onOpenRun(newest)}
         className={`group flex cursor-pointer items-center gap-1.5 rounded-md border px-1.5 py-1 transition-colors hover:bg-zinc-800 ${
           newest.status === "failed"
             ? "border-red-900 bg-red-950/30"
             : "border-zinc-700 bg-zinc-950/60"
-        } ${newest.is_stale ? "opacity-50" : ""}`}
+        } `}
         title={`${newest.status} · ${formatTimestamp(newest.created_at)}`}
       >
         <span
           className={`h-2 w-2 shrink-0 rounded-full ${statusDotClass(
-            newest.status,
-            newest.is_stale
+            newest.status
           )}`}
         />
         <span className="font-mono text-[11px] text-zinc-300">
@@ -115,30 +65,22 @@ function CellFace({
             ×{runs.length}
           </button>
         )}
-        <a
-          href={`${HTTP_BACKEND_URL}/agent-runs/${encodeURIComponent(
-            newest.run_id
-          )}/output`}
-          target="_blank"
-          rel="noreferrer"
-          onClick={(e) => e.stopPropagation()}
-          title="Open captured HTML"
-          className="ml-auto shrink-0 rounded p-0.5 text-zinc-600 opacity-0 transition-opacity hover:text-zinc-200 group-hover:opacity-100"
-        >
-          <BsBoxArrowUpRight className="text-[10px]" />
-        </a>
+        <span className="text-[11px] text-zinc-300">{newest.status}</span>
+        {newest.html && <button
+          onClick={e => {e.stopPropagation();openIsolatedPreview(newest.html);}}
+          title="Open captured HTML" className="ml-auto rounded p-1"
+        ><BsBoxArrowUpRight /></button>}
       </div>
       {expanded &&
         runs.slice(1).map((run) => (
           <div
             key={run.run_id}
-            onClick={() => onOpenRun(run.run_id)}
+            onClick={() => onOpenRun(run)}
             className="flex cursor-pointer items-center gap-1.5 rounded-md border border-zinc-800 px-1.5 py-0.5 opacity-70 hover:bg-zinc-800"
           >
             <span
               className={`h-1.5 w-1.5 shrink-0 rounded-full ${statusDotClass(
-                run.status,
-                run.is_stale
+                run.status
               )}`}
             />
             <span className="font-mono text-[10px] text-zinc-400">
@@ -152,10 +94,11 @@ function CellFace({
   );
 }
 
-function EvalSessionsPage() {
+function EvalSessionsPage({scope}:{scope:NimiAppScope|null}) {
+  const data = useMemo(() => scope && evaluationData(scope), [scope]);
   const navigate = useNavigate();
   const [sessions, setSessions] = useState<EvalSession[]>([]);
-  const [sets, setSets] = useState<EvalSetSummary[]>([]);
+  const [sets, setSets] = useState<EvalSet[]>([]);
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(
     null
   );
@@ -164,7 +107,7 @@ function EvalSessionsPage() {
   const [newSessionSet, setNewSessionSet] = useState("");
   const [newSessionName, setNewSessionName] = useState("");
   const [isCreating, setIsCreating] = useState(false);
-  const [connectionFailed, setConnectionFailed] = useState(false);
+  const [error, setError] = useState("");
   const [retryTick, setRetryTick] = useState(0);
   const [editingNotesModel, setEditingNotesModel] = useState<string | null>(
     null
@@ -201,165 +144,49 @@ function EvalSessionsPage() {
     });
   }, [matrix]);
 
-  const fetchSessions = useCallback(async (): Promise<EvalSession[]> => {
-    try {
-      const response = await fetch(`${HTTP_BACKEND_URL}/eval-sessions`);
-      const data = await response.json();
-      setSessions(data.sessions);
-      setConnectionFailed(false);
-      return data.sessions;
-    } catch (error) {
-      // Dev backends restart (--reload) and briefly refuse connections;
-      // flag it and let the retry effect re-attempt instead of settling
-      // into a misleading empty state.
-      console.error("Error fetching sessions", error);
-      setConnectionFailed(true);
-      return [];
-    }
-  }, []);
-
-  const fetchSets = useCallback(async () => {
-    try {
-      const response = await fetch(`${HTTP_BACKEND_URL}/eval-sets`);
-      const data: EvalSetSummary[] = await response.json();
-      setSets(data);
-      setConnectionFailed(false);
-      if (data.length > 0) {
-        setNewSessionSet((current) => current || data[0].name);
-      }
-    } catch (error) {
-      console.error("Error fetching eval sets", error);
-      setConnectionFailed(true);
-    }
-  }, []);
-
   useEffect(() => {
-    if (!connectionFailed) return;
-    const timer = window.setTimeout(() => {
-      setRetryTick((n) => n + 1);
-      fetchSets();
-      fetchSessions().then((loaded) => {
-        if (loaded.length > 0 && !selectedSessionId) {
-          const active = loaded.find((s) => s.is_active) ?? loaded[0];
-          loadMatrix(active.session_id);
-        }
-      });
-    }, 2500);
-    return () => window.clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [connectionFailed, retryTick]);
-
-  const loadMatrix = useCallback(async (sessionId: string) => {
-    setSelectedSessionId(sessionId);
-    setIsLoadingMatrix(true);
-    try {
-      const response = await fetch(
-        `${HTTP_BACKEND_URL}/eval-sessions/${encodeURIComponent(
-          sessionId
-        )}/matrix`
-      );
-      if (!response.ok) throw new Error("Request failed");
-      setMatrix(await response.json());
-    } catch (error) {
-      console.error("Error loading matrix", error);
-      setMatrix(null);
-      toast.error("Failed to load session matrix.");
-    } finally {
-      setIsLoadingMatrix(false);
-    }
-  }, []);
-
+    let live=true;
+    if (!data || !scope) return;
+    Promise.all([data.sets.list(),data.listSessions()]).then(([loaded,sessions]) => {
+      if (!live || scope.signal.aborted) return;
+      setSets(loaded);setSessions(sessions);setError("");
+      setNewSessionSet(prev => prev || loaded[0]?.id || "");
+      setSelectedSessionId(prev => prev || sessions.find(s => s.is_active)?.session_id || null);
+    }).catch(err => {if(live)setError(String(err));});
+    return () => {live=false;};
+  },[scope,data,retryTick]);
   useEffect(() => {
-    fetchSets();
-    fetchSessions().then((loaded) => {
-      const active = loaded.find((s) => s.is_active) ?? loaded[0];
-      if (active) loadMatrix(active.session_id);
-    });
-  }, [fetchSets, fetchSessions, loadMatrix]);
-
-  // Live refresh while any cell is actively running.
-  useEffect(() => {
-    if (!matrix || !selectedSessionId) return;
-    const hasLiveRuns = matrix.cells.some((cell) =>
-      cell.runs.some((run) => run.status === "running" && !run.is_stale)
-    );
-    if (!hasLiveRuns) return;
-    const interval = window.setInterval(
-      () => loadMatrix(selectedSessionId),
-      10_000
-    );
-    return () => window.clearInterval(interval);
-  }, [matrix, selectedSessionId, loadMatrix]);
-
-  const handleActivate = async (sessionId: string) => {
-    try {
-      const response = await fetch(
-        `${HTTP_BACKEND_URL}/eval-sessions/${encodeURIComponent(
-          sessionId
-        )}/activate`,
-        { method: "POST" }
-      );
-      if (!response.ok) throw new Error("Request failed");
-      toast.success("Session activated.");
-      fetchSessions();
-    } catch (error) {
-      console.error("Error activating session", error);
-      toast.error("Failed to activate session.");
-    }
-  };
-
-  const handleCreate = async () => {
-    if (!newSessionSet) return;
+    let live=true;
+    if (!data || !selectedSessionId) return;
+    setMatrix(null);setIsLoadingMatrix(true);
+    data.matrix(selectedSessionId).then(value => {if(live)setMatrix(value);})
+      .catch(err => {if(live)setError(String(err));}).finally(() => {if(live)setIsLoadingMatrix(false);});
+    return () => {live=false;};
+  },[data,selectedSessionId,retryTick]);
+  async function handleActivate(id: string) {
+    if (!data) return;
+    try {await data.updateSession(id,{activate:true});setRetryTick(n => n+1);}
+    catch(err) {setError(String(err));}
+  }
+  async function handleCreate() {
+    const set=sets.find(s => s.id===newSessionSet);
+    if (!data || !set) return;
     setIsCreating(true);
     try {
-      const response = await fetch(`${HTTP_BACKEND_URL}/eval-sessions`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          eval_set: newSessionSet,
-          name: newSessionName.trim() || null,
-        }),
-      });
-      if (!response.ok) {
-        const data = await response.json();
-        throw new Error(data.detail || "Request failed");
-      }
-      const created: EvalSession = await response.json();
-      setNewSessionName("");
-      toast.success(`Session "${created.name}" started.`);
-      await fetchSessions();
-      loadMatrix(created.session_id);
-    } catch (error) {
-      console.error("Error creating session", error);
-      toast.error(String(error));
-    } finally {
-      setIsCreating(false);
-    }
-  };
-
-  const openRun = (runId: string) => {
-    navigate(`/evals/agent-runs?run=${encodeURIComponent(runId)}`);
-  };
-
-  const saveOrder = async (reordered: string[]) => {
-    if (!matrix || !selectedSessionId) return;
-    setMatrix({ ...matrix, models: reordered });
-    try {
-      await fetch(
-        `${HTTP_BACKEND_URL}/eval-sessions/${encodeURIComponent(
-          selectedSessionId
-        )}/model-order`,
-        {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ models: reordered }),
-        }
-      );
-    } catch (error) {
-      console.error("Error saving model order", error);
-      toast.error("Failed to save column order.");
-    }
-  };
+      const session=await data.createSession(set,newSessionName);
+      setNewSessionName("");setSelectedSessionId(session.session_id);setRetryTick(n => n+1);
+    } catch(err) {setError(String(err));} finally {setIsCreating(false);}
+  }
+  function openRun(run:MatrixRun) {
+    if (run.journalId) navigate(`/evals/agent-runs?run=${encodeURIComponent(run.journalId)}`);
+    else if (run.html) openIsolatedPreview(run.html);
+    else toast(run.error || "The result of this request is unconfirmed. Check before submitting it again.");
+  }
+  async function saveOrder(order:string[]) {
+    if (!data || !selectedSessionId) return;
+    try {await data.updateSession(selectedSessionId,{order});setRetryTick(n => n+1);}
+    catch(err) {setError(String(err));}
+  }
 
   const handleColumnDrop = (target: string) => {
     if (!matrix || !dragModel || dragModel === target) return;
@@ -377,28 +204,11 @@ function EvalSessionsPage() {
   };
 
   const saveNotes = async (model: string) => {
-    if (!matrix || !selectedSessionId) return;
-    const notes = notesDraft.trim();
-    setEditingNotesModel(null);
-    setMatrix({
-      ...matrix,
-      model_notes: { ...matrix.model_notes, [model]: notes },
-    });
+    if (!data || !selectedSessionId) return;
     try {
-      await fetch(
-        `${HTTP_BACKEND_URL}/eval-sessions/${encodeURIComponent(
-          selectedSessionId
-        )}/model-notes`,
-        {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ model, notes }),
-        }
-      );
-    } catch (error) {
-      console.error("Error saving model notes", error);
-      toast.error("Failed to save notes.");
-    }
+      await data.updateSession(selectedSessionId,{note:{model,value:notesDraft.trim()}});
+      setEditingNotesModel(null);setRetryTick(n => n+1);
+    } catch(err) {setError(String(err));}
   };
 
   return (
@@ -419,8 +229,8 @@ function EvalSessionsPage() {
             >
               {sets.length === 0 && <option value="">No sets found</option>}
               {sets.map((set) => (
-                <option key={set.name} value={set.name}>
-                  {set.display_name} ({set.image_count})
+                <option key={set.id} value={set.id}>
+                  {set.name} ({set.filenames.length})
                 </option>
               ))}
             </select>
@@ -432,7 +242,7 @@ function EvalSessionsPage() {
             />
             <button
               onClick={handleCreate}
-              disabled={isCreating || !newSessionSet}
+              disabled={!data || isCreating || !newSessionSet}
               className="rounded-md border border-emerald-800 bg-emerald-950/60 px-2.5 py-1 text-emerald-200 transition-colors hover:bg-emerald-900/60 disabled:opacity-50"
             >
               {isCreating ? "Starting…" : "New session"}
@@ -445,12 +255,9 @@ function EvalSessionsPage() {
             <div className="px-2 py-1 text-xs uppercase tracking-wide text-zinc-500">
               {sessions.length} session{sessions.length === 1 ? "" : "s"}
             </div>
-            {connectionFailed && (
-              <p className="px-2 py-4 text-sm text-amber-300">
-                Backend unreachable — retrying…
-              </p>
-            )}
-            {!connectionFailed && sessions.length === 0 && (
+            {(!data || error) && <p role="alert" className="p-2 text-sm text-amber-300">{error || "Reconnect to load saved evaluations."}</p>}
+            <button className="p-2 text-xs underline" disabled={!data} onClick={() => setRetryTick(n => n+1)}>Refresh</button>
+            {data && !error && sessions.length === 0 && (
               <p className="px-2 py-4 text-sm text-zinc-400">
                 No sessions yet. Pick a set above and start one, or just run
                 evals with a set — a session is created automatically.
@@ -459,7 +266,7 @@ function EvalSessionsPage() {
             {sessions.map((session) => (
               <div
                 key={session.session_id}
-                onClick={() => loadMatrix(session.session_id)}
+                onClick={() => setSelectedSessionId(session.session_id)}
                 className={`mb-1.5 cursor-pointer rounded-lg border px-2.5 py-2 transition-colors ${
                   session.session_id === selectedSessionId
                     ? "border-blue-600 bg-blue-950/50"
@@ -511,25 +318,6 @@ function EvalSessionsPage() {
             )}
             {!isLoadingMatrix && matrix && (
               <div className="flex flex-col gap-2">
-                {matrix.set_missing && (
-                  <div className="rounded-lg border border-amber-900 bg-amber-950/40 px-3 py-2 text-xs text-amber-200">
-                    The set "{matrix.session.eval_set}" no longer exists on
-                    disk — showing recorded history only.
-                  </div>
-                )}
-                {matrix.unmatched_run_count > 0 && (
-                  <div className="rounded-lg border border-zinc-700 bg-zinc-950/60 px-3 py-2 text-xs text-zinc-400">
-                    {matrix.unmatched_run_count} run
-                    {matrix.unmatched_run_count === 1 ? "" : "s"} reference
-                    images no longer in the set.
-                  </div>
-                )}
-                {matrix.rows.length === 0 && !matrix.set_missing && (
-                  <p className="py-8 text-center text-sm text-zinc-400">
-                    This set has no images. Drop PNGs into the set's inputs
-                    folder.
-                  </p>
-                )}
                 {matrix.models.length === 0 && matrix.rows.length > 0 && (
                   <p className="py-2 text-center text-xs text-zinc-500">
                     No runs in this session yet — run evals with this set and
@@ -634,7 +422,7 @@ function EvalSessionsPage() {
                               {row.image_url ? (
                                 <div className="flex items-center gap-2">
                                   <img
-                                    src={`${HTTP_BACKEND_URL}${row.image_url}`}
+                                    src={row.image_url}
                                     alt={row.filename}
                                     className="h-12 w-16 rounded border border-zinc-800 bg-zinc-800 object-cover"
                                     loading="lazy"
@@ -643,10 +431,10 @@ function EvalSessionsPage() {
                                     {row.filename}
                                   </span>
                                   <a
-                                    href={`${HTTP_BACKEND_URL}${row.image_url}`}
+                                    href={row.image_url} download={row.filename}
                                     target="_blank"
                                     rel="noreferrer"
-                                    title="Open image in new tab"
+                                    title="Download reference image"
                                     className="shrink-0 rounded p-1 text-zinc-600 hover:bg-zinc-700 hover:text-zinc-200"
                                   >
                                     <BsBoxArrowUpRight className="text-[11px]" />

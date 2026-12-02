@@ -1,49 +1,27 @@
-import { HTTP_BACKEND_URL } from "../../config";
-import { normalizeBabelCdn } from "../../lib/babelCdn";
+import { strToU8, zipSync } from 'fflate';
+import { normalizeBabelCdn } from '../../lib/babelCdn';
 
-function downloadBlob(blob: Blob, filename: string) {
+/** Export the actual source without running it or making network requests from generated URLs. */
+export function projectZip(code: string): Uint8Array<ArrayBuffer> {
+  if (!code.trim()) throw new Error('There is no source code to export.');
+  const entries: Record<string, Uint8Array> = {};
+  const references = new Map<string, string>();
+  const html = normalizeBabelCdn(code).replace(/data:image\/(png|jpe?g|gif|webp|avif|svg\+xml);base64,([a-z0-9+/]+={0,2})(?=[\s'"`)<,]|$)/gi, (url: string, mime: string, data: string) => {
+    const previous = references.get(url); if (previous) return previous;
+    const ext = mime.toLowerCase().replace('svg+xml', 'svg').replace('jpeg', 'jpg');
+    const path = `assets/image-${references.size + 1}.${ext}`;
+    const bytes = Uint8Array.from(atob(data), c => c.charCodeAt(0));
+    entries[path] = bytes; references.set(url, path); return path;
+  });
+  entries['index.html'] = strToU8(html);
+  return new Uint8Array(zipSync(entries));
+}
+
+export function downloadCode(code: string) {
+  const blob = new Blob([projectZip(code)], { type: 'application/zip' });
   const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  const link = document.createElement('a');
+  link.href = url; link.download = 'screenshot-to-code-export.zip';
+  document.body.append(link); link.click(); link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
-
-function filenameFromContentDisposition(contentDisposition: string | null) {
-  const match = contentDisposition?.match(/filename="?([^"]+)"?/i);
-  return match?.[1] ?? "screenshot-to-code-export.zip";
-}
-
-export const downloadCode = async (code: string) => {
-  try {
-    const response = await fetch(`${HTTP_BACKEND_URL}/api/export`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        code,
-        baseUrl: window.location.href,
-      }),
-    });
-
-    if (!response.ok) {
-      throw new Error(`Export failed with status ${response.status}`);
-    }
-
-    const blob = await response.blob();
-    downloadBlob(
-      blob,
-      filenameFromContentDisposition(response.headers.get("Content-Disposition"))
-    );
-  } catch (error) {
-    console.warn("Falling back to downloading index.html", error);
-    downloadBlob(
-      new Blob([normalizeBabelCdn(code)], { type: "text/html" }),
-      "index.html"
-    );
-  }
-};

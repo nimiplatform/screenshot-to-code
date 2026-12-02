@@ -261,7 +261,7 @@ function StepCard({
           <CollapsibleCard
             icon={<BsChatDots className="text-blue-400" />}
             title="LLM request"
-            meta="full payload"
+            meta="recorded request details"
             expandSignal={expandSignal}
           >
             <JsonNode label="request" value={group.start.request} depth={0} />
