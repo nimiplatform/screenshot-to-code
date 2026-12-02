@@ -4,8 +4,8 @@
   "author": "Abi Raja and Screenshot to Code contributors; Nimi adaptation contributors",
   "license": "MIT",
   "dependencies": {
-    "@nimiplatform/sdk": "0.24.0-rc.14",
-    "@nimiplatform/kit": "0.24.0-rc.23",
+    "@nimiplatform/sdk": "0.24.0-rc.19",
+    "@nimiplatform/kit": "0.24.0-rc.31",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-i18next": "^17.0.0",
@@ -23,7 +23,7 @@
     "typescript": "^6.0.3",
     "vite": "^8.3.8",
     "yaml": "^2.9.1",
-    "@nimiplatform/app-tools": "0.16.0-rc.21",
+    "@nimiplatform/app-tools": "0.16.0-rc.36",
     "@nimiplatform/nimi-coding": "0.7.1"
   },
   "version": "0.1.1",
