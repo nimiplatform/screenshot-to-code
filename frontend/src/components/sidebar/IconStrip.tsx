@@ -1,3 +1,4 @@
+import { editorText } from '../../lib/editor-language';
 import { LuClock, LuCode, LuSettings, LuPlus } from "react-icons/lu";
 
 interface IconStripProps {
@@ -31,6 +32,7 @@ function IconStrip({
     <div className="flex w-full items-center justify-between border-b border-gray-200 bg-gray-50 px-2 py-2 dark:border-zinc-800 dark:bg-zinc-900 lg:h-full lg:w-16 lg:flex-col lg:items-center lg:gap-y-3 lg:border-b-0 lg:border-r lg:px-0 lg:py-4">
       {/* Logo */}
       <button
+        aria-label={editorText("Back to editor", "返回编辑器")}
         onClick={onLogoClick}
         className="rounded-lg p-2 transition-colors hover:bg-gray-200/70 dark:hover:bg-zinc-800 lg:mb-2 lg:p-1"
       >
@@ -51,10 +53,10 @@ function IconStrip({
                 ? "text-gray-900 dark:text-white"
                 : "text-gray-400 dark:text-gray-500 hover:text-gray-600 dark:hover:text-gray-300"
             }`}
-            title="Editor"
+            title={editorText("Editor", "编辑")}
           >
             <LuCode className="w-[18px] h-[18px]" />
-            <span className="hidden text-[10px] leading-none lg:block">Editor</span>
+            <span className="hidden text-[10px] leading-none lg:block">{editorText("Editor", "编辑")}</span>
           </button>
         )}
 
@@ -67,20 +69,20 @@ function IconStrip({
                 ? "text-gray-900 dark:text-white"
                 : "text-gray-400 dark:text-gray-500 hover:text-gray-600 dark:hover:text-gray-300"
             }`}
-            title="Versions"
+            title={editorText("Versions", "版本")}
           >
             <LuClock className="w-[18px] h-[18px]" />
-            <span className="hidden text-[10px] leading-none lg:block">Versions</span>
+            <span className="hidden text-[10px] leading-none lg:block">{editorText("Versions", "版本")}</span>
           </button>
         )}
 
         <button
           onClick={onNewProject}
           className="flex items-center justify-center rounded-lg p-2 transition-colors bg-violet-100 text-violet-700 hover:bg-violet-200 lg:flex-col lg:gap-1 lg:px-2 lg:py-1.5 dark:bg-violet-900/40 dark:text-violet-200 dark:hover:bg-violet-900/60"
-          title="Start a new project"
+          title={editorText("Start a new project", "新建项目")}
         >
           <LuPlus className="w-[18px] h-[18px]" />
-          <span className="hidden text-[10px] leading-none lg:block font-medium">New</span>
+          <span className="hidden text-[10px] leading-none lg:block font-medium">{editorText("New", "新建")}</span>
         </button>
       </div>
 
@@ -96,10 +98,10 @@ function IconStrip({
             ? "text-gray-900 dark:text-white"
             : "text-gray-400 hover:text-gray-600 dark:text-gray-500 dark:hover:text-gray-300"
         }`}
-        title="Settings"
+        title={editorText("Settings", "设置")}
       >
         <LuSettings className="w-[18px] h-[18px]" />
-        <span className="hidden text-[10px] leading-none lg:block">Settings</span>
+        <span className="hidden text-[10px] leading-none lg:block">{editorText("Settings", "设置")}</span>
       </button>
     </div>
   );

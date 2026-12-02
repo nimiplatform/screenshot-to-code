@@ -2,7 +2,7 @@
 
 把一张参考图变成可以操作的页面，再逐个修改细节。可以从自己画的卡片、表单或首页草图开始。
 
-1. 从 Nimi Home 打开应用。在 **Settings → AI models** 为文本生成选择能看图、支持流式工具调用的模型，并保存设置。仅能处理文字的模型不一定适用，无需输入模型服务商的密钥。若要生成图片或定位并裁剪素材，还需要配置相应模型。
+1. 从 Nimi Home 打开桌面编辑器，或在网页上登录并连接主电脑。在**设置 → AI 模型**中应用本机模型，也可以手动选择并保存支持图片输入和流式工具调用的文本模型。图片生成和素材定位各有独立的模型选项。
 2. 进入 **New → Upload**，拖入 PNG 或 JPEG。用文字补充图上看不出的要求，再点 **Generate Code**。也可以从文字描述或已有 HTML 开始。
 3. 在不同尺寸下预览页面。选择 **Select & edit**，点选具体元素，例如一个按钮，说明只想改什么。用 **Versions** 对比修改前后，用 **Code** 检查源码。
 
@@ -12,6 +12,8 @@
 
 **你的输入会去哪里？** 截图、提示词、生成的代码和修改历史可能会交给所选模型处理；云端路线可能产生服务商费用。请先移除私人信息和密钥。生成的页面可能运行脚本、加载外部资源。编辑器里的预览经过隔离，导出的代码不再受这个边界保护，发布或接触敏感数据前请先检查。应用不会替你公开发布网站。
 
+**在网页使用设计规范。** 打开桌面编辑器，在 Home 的「集成」里允许网页编辑器使用它的设计库。点击输出格式旁的调色板，即可新建或选用一套配色、字体和布局要求。无需使用设计规范也可以生成页面。
+
 **桌面和网页。** 桌面版使用本机 Nimi。托管网页版需要已注册的 HTTPS 来源、账号登录和主 PC 授权。要继续编辑安装版里保存的作品，请从 Home 打开本地导入的应用。网址捕获及录屏需要你选择要共享的窗口，并允许系统捕获画面。
 
-本应用基于 Abi Raja 及贡献者的 [Screenshot to Code 原项目](https://github.com/abi/screenshot-to-code)，保留[原始 MIT 许可](LICENSE)。[获取帮助或报告问题](https://github.com/nimiplatform/screenshot-to-code/issues)。
+本应用基于 Abi Raja 及贡献者的 [Screenshot to Code 原项目](https://github.com/abi/screenshot-to-code)，保留[原始 MIT 许可](https://github.com/abi/screenshot-to-code/blob/main/LICENSE)。[获取帮助或报告问题](https://github.com/nimiplatform/screenshot-to-code/issues)。

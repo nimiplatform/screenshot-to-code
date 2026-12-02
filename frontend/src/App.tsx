@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { generateCode } from "./generateCode";
+import { useNimiTheme } from '@nimiplatform/kit/ui';
+import { generateCode, generationRecords } from "./generateCode";
 import { AppState, AppTheme } from "./types";
 import { NEW_DESIGN_SYSTEM_CONTENT } from "./lib/design-systems";
 import type { NimiAppScope } from '@nimiplatform/kit/auth/app';
@@ -34,6 +35,8 @@ import { SavedProjects } from './components/SavedProjects';
 import HistoryDisplay from "./components/history/HistoryDisplay";
 import PreviewPane from "./components/preview/PreviewPane";
 import StartPane from "./components/start-pane/StartPane";
+import { editorText } from './lib/editor-language';
+import { GenerationAccess } from './hooks/useGenerationAccess';
 import SettingsTab from "./components/settings/SettingsTab";
 import DesignSystemsModal from "./components/settings/DesignSystemsModal";
 import { AiEditCommit } from "./components/commits/types";
@@ -82,6 +85,7 @@ function App({ scope, carrier }: { scope: NimiAppScope | null; carrier: 'desktop
     setSelectedElement,
   } = useAppStore();
 
+  const { setScheme } = useNimiTheme();
   const { settings, setSettings, appTheme, setAppTheme } = useEditorPreferences(scope);
 
   const generation = useRef<AbortController | null>(null);
@@ -100,6 +104,41 @@ function App({ scope, carrier }: { scope: NimiAppScope | null; carrier: 'desktop
 
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [modelNotice, setModelNotice] = useState('');
+  const [canGenerate, setCanGenerate] = useState(false);
+  const creating = appState === AppState.INITIAL;
+  useEffect(() => {
+    setCanGenerate(false);
+    setModelNotice('');
+    if (!scope || isSettingsOpen) return;
+    let current = true;
+    async function readReadiness(connected: NimiAppScope) {
+      const config = await connected.client.aiConfig.get({includeRecords: true});
+      let configured = false;
+      for (const record of generationRecords(config, creating)) {
+        if (!current || connected.signal.aborted) return;
+        const snapshot = record.configRef === config.record?.configRef
+          ? config : await connected.client.aiConfig.get({configRef: record.configRef});
+        if (!current || connected.signal.aborted) return;
+        const selection = snapshot.effectiveSelections.find(item => item.capabilityContract === 'text.generate');
+        if (selection?.state === 'ready') {
+          setCanGenerate(true);
+          return;
+        }
+        if (selection && selection.state !== 'missing') configured = true;
+      }
+      if (current && !connected.signal.aborted) {
+        setModelNotice(configured
+          ? editorText('Your text model is configured but not ready. Check its settings.', '当前文本模型尚未就绪，请检查模型配置。')
+          : editorText('Choose a text model with image input and tools to generate pages from screenshots.', '选择支持图片和工具调用的文本模型，即可从截图生成页面。'));
+      }
+    }
+    void readReadiness(scope).catch(error => {
+      if (current && !scope.signal.aborted) setModelNotice(error instanceof Error ? error.message : String(error));
+    });
+    return () => { current = false; };
+  }, [scope, isSettingsOpen, creating]);
+  const generationEnabled = Boolean(scope) && canGenerate && !isSettingsOpen;
   const [mobilePane, setMobilePane] = useState<"preview" | "chat">("preview");
   const [isDesignSystemsModalOpen, setIsDesignSystemsModalOpen] =
     useState(false);
@@ -177,8 +216,7 @@ function App({ scope, carrier }: { scope: NimiAppScope | null; carrier: 'desktop
       const isDark =
         appTheme === AppTheme.DARK ||
         (appTheme === AppTheme.SYSTEM && mediaQuery.matches);
-      document.documentElement.classList.toggle("dark", isDark);
-      document.body.classList.toggle("dark", isDark);
+      setScheme(isDark ? "dark" : "light");
     };
 
     applyTheme();
@@ -193,7 +231,7 @@ function App({ scope, carrier }: { scope: NimiAppScope | null; carrier: 'desktop
     return () => {
       mediaQuery.removeEventListener("change", onChange);
     };
-  }, [appTheme]);
+  }, [appTheme, setScheme]);
 
   const getAssetsById = () => useProjectStore.getState().assetsById;
 
@@ -219,7 +257,7 @@ function App({ scope, carrier }: { scope: NimiAppScope | null; carrier: 'desktop
   };
 
   function connectedForGeneration() {
-    if (scope && !scope.signal.aborted) return true;
+    if (scope && !scope.signal.aborted) return generationEnabled;
     toast.error('Reconnect to your PC to generate. Your current draft has not been sent.');
     return false;
   }
@@ -720,6 +758,7 @@ function App({ scope, carrier }: { scope: NimiAppScope | null; carrier: 'desktop
   const showMobileChatPane = showContentPanel && mobilePane === "chat";
 
   return (
+    <GenerationAccess.Provider value={generationEnabled}>
     <div
       className={`dark:bg-black dark:text-white ${
         appState === AppState.CODING || appState === AppState.CODE_READY
@@ -854,15 +893,18 @@ function App({ scope, carrier }: { scope: NimiAppScope | null; carrier: 'desktop
               : "lg:pl-16"
         } ${isCodingOrReady && !isSettingsOpen && mobilePane === "chat" ? "hidden lg:flex" : ""}`}
       >
-        {isSettingsOpen ? (
+        {scope && modelNotice && !isSettingsOpen && <aside className="mx-auto mt-3 flex w-full max-w-3xl flex-wrap items-center gap-2 px-4 text-sm" role="status">
+          <span>{modelNotice}</span><button className="font-medium underline" onClick={()=>setIsSettingsOpen(true)}>{editorText("Model settings", "模型设置")}</button>
+        </aside>}
+        {isSettingsOpen && (
           <SettingsTab
             settings={settings}
             setSettings={setSettings}
             appTheme={appTheme}
             setAppTheme={setAppTheme}
           />
-        ) : (
-          <>
+        )}
+          <div className={isSettingsOpen ? "hidden" : "contents"}>
             {appState === AppState.INITIAL && (
               <StartPane
                 doCreate={doCreate}
@@ -885,8 +927,7 @@ function App({ scope, carrier }: { scope: NimiAppScope | null; carrier: 'desktop
                 }}
               />
             )}
-          </>
-        )}
+          </div>
       </main>
 
       <DesignSystemsModal
@@ -901,6 +942,7 @@ function App({ scope, carrier }: { scope: NimiAppScope | null; carrier: 'desktop
         deleteDesignSystem={deleteDesignSystem}
       />
     </div>
+    </GenerationAccess.Provider>
   );
 }
 

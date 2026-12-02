@@ -1,3 +1,4 @@
+import { useGenerationAccess } from '../../../hooks/useGenerationAccess';
 import { useState, useRef, useEffect } from "react";
 import { Button } from "../../ui/button";
 import { Textarea } from "../../ui/textarea";
@@ -21,6 +22,7 @@ const EXAMPLE_PROMPTS = [
 ];
 
 function TextTab({ doCreateFromText, stack, setStack, designSystem }: Props) {
+  const canGenerate = useGenerationAccess();
   const [text, setText] = useState("");
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -113,6 +115,7 @@ function TextTab({ doCreateFromText, stack, setStack, designSystem }: Props) {
 
             <Button
               onClick={handleGenerate}
+              disabled={!canGenerate || !text.trim()}
               className="w-full"
               size="lg"
               data-testid="text-generate"

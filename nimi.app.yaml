@@ -126,3 +126,11 @@ metadata:
           title: { en: A targeted revision, zh: 点选后的第二版 }
           caption: { en: Selecting the button and asking for a label change produces version two., zh: 点选按钮并要求修改文字后生成了第二版。 }
           alt: { en: The selection and instruction are visible next to the new Browse studies button., zh: 左侧保留选中按钮的指令，右侧按钮文字已变为 Browse studies。 }
+        - id: web-workshop
+          kind: poster
+          target_carrier: hosted-web
+          is_fictional_sample: true
+          default: assets/storefront/web-workshop.png
+          title: { en: A workshop booking card, zh: 工作坊预约卡片 }
+          caption: { en: The Web editor applies a design system from the desktop library to a screenshot of a fictional ceramics workshop., zh: 网页编辑器使用桌面设计库中的配色与排版要求，将虚构陶艺工作坊的截图生成为预约页面。 }
+          alt: { en: A screenshot and the model response sit beside a Ceramic workshop preview with a green Reserve a seat button., zh: 左侧是参考图和模型回复，右侧是陶艺工作坊预览，包含活动时间和绿色预约按钮。 }

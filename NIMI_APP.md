@@ -2,7 +2,7 @@
 
 Turn a screenshot into a page you can try, inspect and revise. Start with a reference you own, such as a sketch for a card, form or landing page.
 
-1. Open the App from Nimi Home. In **Settings → AI models**, select a text model that supports images and streamed tool calls, then save. An ordinary text-only model may not work. You do not need to enter a model provider key. Image creation and visual asset extraction need their own model selections if used.
+1. Open the desktop editor from Nimi Home, or sign in on the Web and connect to your PC. In **Settings → AI models**, apply your on-device models or select and save a text model that accepts images and streamed tool calls. An ordinary text-only model may not work. You do not need to enter a model provider key. Image creation and visual asset extraction need their own model selections if used.
 2. In **New → Upload**, drop a PNG or JPEG, describe anything the image does not show, then choose **Generate Code**. The text and import tabs let you start from a description or existing markup instead.
 3. Try the preview at different sizes. Choose **Select & edit**, click a detail and ask for one specific change. Use **Versions** to compare revisions and **Code** to inspect the source before using it elsewhere.
 
@@ -12,6 +12,8 @@ Turn a screenshot into a page you can try, inspect and revise. Start with a refe
 
 **Your inputs.** The selected model may receive your screenshots, prompts, prototype code and edit history. Cloud routes can incur provider charges. Remove private details and secrets first. Generated pages may contain scripts and load network resources. The editor isolates its preview; exported code runs outside that boundary. Review it before opening it with sensitive data or publishing it. The App does not publish a site for you.
 
+**Shared design systems.** To reuse style instructions from the Web editor, open the desktop editor and allow the Web editor to use its design library in Home’s Integrations. Select the palette beside the output format to create or choose a design system. You can generate pages without a design system.
+
 **Desktop and Web access.** The desktop App uses Nimi on this PC. Hosted Web requires a registered HTTPS source, sign-in and approval on your primary PC. In Home, open the imported edition to return to a project saved in that installation. URL capture and screen recording require you to select a window and allow screen capture on your device.
 
-[Upstream project](https://github.com/abi/screenshot-to-code) by Abi Raja and contributors, under the [original MIT license](LICENSE). [Help or report a problem](https://github.com/nimiplatform/screenshot-to-code/issues).
+[Upstream project](https://github.com/abi/screenshot-to-code) by Abi Raja and contributors, under the [original MIT license](https://github.com/abi/screenshot-to-code/blob/main/LICENSE). [Help or report a problem](https://github.com/nimiplatform/screenshot-to-code/issues).

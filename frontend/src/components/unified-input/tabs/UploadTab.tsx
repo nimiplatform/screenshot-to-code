@@ -1,3 +1,4 @@
+import { editorText } from '../../../lib/editor-language';
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { useDropzone } from "react-dropzone";
 import { toast } from "react-hot-toast";
@@ -337,18 +338,18 @@ function UploadTab({ doCreate, stack, setStack, designSystem }: Props) {
             </div>
             <div className="text-center">
               <p className="text-gray-700 dark:text-zinc-200 font-medium">
-                Drop up to {MAX_FILES} screenshots or a single video
+                {editorText(`Drop up to ${MAX_FILES} screenshots or a single video`, `拖入最多 ${MAX_FILES} 张截图或一段视频`)}
               </p>
             </div>
             <p className="text-xs text-gray-400 dark:text-zinc-500 mt-2">
-              Supports PNG, JPG, MP4, MOV, WebM (max 20MB each, 30s video)
+              {editorText("PNG, JPG, MP4, MOV or WebM · Up to 20 MB each, 30 seconds per video", "支持 PNG、JPG、MP4、MOV 和 WebM，每份最多 20 MB，视频不超过 30 秒")}
             </p>
             <button
               type="button"
               onClick={open}
               className="text-sm text-gray-600 dark:text-zinc-400 hover:text-gray-800 dark:hover:text-zinc-200 underline"
             >
-              Browse files
+              {editorText("Browse files", "选择文件")}
             </button>
           </div>
         </div>
@@ -491,7 +492,7 @@ function UploadTab({ doCreate, stack, setStack, designSystem }: Props) {
           {screenRecorderState === ScreenRecorderState.INITIAL && (
             <div className="flex items-center gap-2 text-sm text-gray-500 dark:text-zinc-400">
               <div className="h-px w-12 bg-gray-300 dark:bg-zinc-600" />
-              <span>or</span>
+              <span>{editorText("or","或")}</span>
               <div className="h-px w-12 bg-gray-300 dark:bg-zinc-600" />
             </div>
           )}

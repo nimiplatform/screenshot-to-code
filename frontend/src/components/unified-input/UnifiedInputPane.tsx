@@ -1,3 +1,4 @@
+import { editorText } from '../../lib/editor-language';
 import React, { useState } from "react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../ui/tabs";
 import { Stack } from "../../lib/stacks";
@@ -74,7 +75,7 @@ function UnifiedInputPane({
             data-testid="tab-upload"
           >
             <UploadIcon />
-            <span className="hidden sm:inline">Upload</span>
+            <span className="hidden sm:inline">{editorText("Upload", "上传")}</span>
           </TabsTrigger>
           <TabsTrigger
             value="url"
@@ -82,7 +83,7 @@ function UnifiedInputPane({
             data-testid="tab-url"
           >
             <UrlIcon />
-            <span className="hidden sm:inline">URL</span>
+            <span className="hidden sm:inline">{editorText("URL", "网址")}</span>
           </TabsTrigger>
           <TabsTrigger
             value="text"
@@ -90,7 +91,7 @@ function UnifiedInputPane({
             data-testid="tab-text"
           >
             <TextIcon />
-            <span className="hidden sm:inline">Text</span>
+            <span className="hidden sm:inline">{editorText("Text", "文字")}</span>
           </TabsTrigger>
           <TabsTrigger
             value="import"
@@ -98,7 +99,7 @@ function UnifiedInputPane({
             data-testid="tab-import"
           >
             <ImportIcon />
-            <span className="hidden sm:inline">Import</span>
+            <span className="hidden sm:inline">{editorText("Import", "导入")}</span>
           </TabsTrigger>
         </TabsList>
 

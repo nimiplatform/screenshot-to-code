@@ -1,3 +1,4 @@
+import { editorText } from '../../lib/editor-language';
 import { useEffect, useRef, useState } from "react";
 import { Button } from "../ui/button";
 import { ScreenRecorderState } from "../../types";
@@ -117,7 +118,7 @@ function ScreenRecorder({
   return (
     <div className="flex items-center justify-center my-3">
       {screenRecorderState === ScreenRecorderState.INITIAL && (
-        <Button disabled={choosing} onClick={startScreenRecording}>Record Screen</Button>
+        <Button disabled={choosing} onClick={startScreenRecording}>{editorText("Record screen","录制屏幕")}</Button>
       )}
 
       {screenRecorderState === ScreenRecorderState.RECORDING && (

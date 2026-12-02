@@ -1,7 +1,7 @@
 import { collectNimiTextStream, createNimiLocalAppTextModel } from '@nimiplatform/sdk/ai';
 import type { NimiMessage, NimiMessagePart, NimiRunEvent, NimiTextTurnItem } from '@nimiplatform/sdk/contracts';
 import type { NimiAppScope } from '@nimiplatform/kit/core/app-session';
-import type { NimiAIConfigRecord } from '@nimiplatform/sdk/ai';
+import type { NimiAIConfigRecord, NimiAIConfigSnapshot } from '@nimiplatform/sdk/ai';
 import { extractNimiErrorFields } from '@nimiplatform/sdk/types';
 import { inputDigest } from './lib/evaluations';
 import type { FullGenerationSettings } from './types';
@@ -21,15 +21,20 @@ interface Callbacks {
   onJournalSaved?:(id:string)=>void; onComplete:()=>void; onJournalError:(message:string)=>void;
 }
 
+export function generationRecords(config: NimiAIConfigSnapshot, creating: boolean) {
+  const alternatives = (config.records ?? []).filter(record => record.configRef !== config.record?.configRef);
+  return (config.record ? [config.record, ...alternatives] : alternatives).slice(0, creating ? 4 : 2);
+}
+
 export async function generateCode(scope:NimiAppScope, cancel:AbortSignal, p:FullGenerationSettings, ui:Partial<Callbacks>, target?: Pick<NimiAIConfigRecord,'configRef'|'revision'>) {
   const signal = AbortSignal.any([scope.signal,cancel]);
   try {
     const config = await scope.client.aiConfig.get(target ? {configRef:target.configRef} : {includeRecords:true});
     if (target && (config.record?.configRef !== target.configRef || config.revision !== target.revision)) throw new Error('The selected model configuration changed. Refresh and review it before running.');
     signal.throwIfAborted();
-    const records = target && config.record ? [config.record] : [config.record, ...(config.records??[]).filter(r=>r.configRef !== config.record?.configRef)].filter(r=>r!==undefined).slice(0,p.generationType==='create'?4:2);
+    const records = target && config.record ? [config.record] : generationRecords(config, p.generationType === 'create');
     if (!records.length) throw new Error('Choose a text generation model in Settings before generating.');
-    const messages:NimiMessage[]=[{role:'system',content:[{type:'text',text:`Recreate the supplied interface and its interactions as one complete runnable HTML document using ${STACK_DESCRIPTIONS[p.generatedCodeConfig].components.join(' + ')}. Keep text, layout, assets and responsive behavior faithful. Use the available tools to create or edit index.html. Preserve unrelated content during edits. ${p.designSystem??''}`}]}];
+    const messages:NimiMessage[]=[{role:'system',content:[{type:'text',text:`Recreate the supplied interface and its interactions as one complete runnable HTML document using ${STACK_DESCRIPTIONS[p.generatedCodeConfig].components.join(' + ')}. Keep text, layout, assets and responsive behavior faithful. Use the available tools to create or edit index.html. Once the requested page is complete, end the conversation with a short text summary for the user. Preserve unrelated content during edits. ${p.designSystem??''}`}]}];
     const uploads = new Map<string, NimiMessagePart>();
     let firstImageDigest: string|undefined;
     const parts = async (text:string, images:string[], videos:string[]):Promise<NimiMessagePart[]> => {

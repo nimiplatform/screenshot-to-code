@@ -1,3 +1,4 @@
+import { useGenerationAccess } from '../../hooks/useGenerationAccess';
 import { useAppStore } from "../../store/app-store";
 import { useProjectStore } from "../../store/project-store";
 import { AppState } from "../../types";
@@ -19,7 +20,6 @@ import { formatCompletedGenerationDuration } from "../agent/generation-time";
 import WorkingPulse from "../core/WorkingPulse";
 import ImageLightbox from "../ImageLightbox";
 import { Commit } from "../commits/types";
-import { CodeGenerationModel } from "../../lib/models";
 import DesignSystemSelector, {
   DesignSystemSelectorProps,
 } from "../settings/DesignSystemSelector";
@@ -66,16 +66,6 @@ function getSelectedElementTag(commit: Commit | null): string | null {
   return extractTagName(html);
 }
 
-function isSlowModel(model?: string): boolean {
-  return (
-    model === CodeGenerationModel.GEMINI_3_1_PRO_PREVIEW_HIGH ||
-    model === CodeGenerationModel.GEMINI_3_1_PRO_PREVIEW_MEDIUM ||
-    model === CodeGenerationModel.GPT_5_6_SOL_MAX ||
-    model === CodeGenerationModel.CLAUDE_OPUS_5_5_XHIGH ||
-    model === CodeGenerationModel.GPT_6_1_SOL_HIGH
-  );
-}
-
 function Sidebar({
   doUpdate,
   regenerate,
@@ -83,6 +73,7 @@ function Sidebar({
   onOpenVersions,
   designSystem,
 }: SidebarProps) {
+  const canGenerate = useGenerationAccess();
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const middlePaneRef = useRef<HTMLDivElement>(null);
   const [isErrorExpanded, setIsErrorExpanded] = useState(false);
@@ -412,17 +403,6 @@ function Sidebar({
           </div>
         )}
 
-        {currentCommit?.type === "ai_create" &&
-          appState === AppState.CODING &&
-          head === latestCommitHash &&
-          !isSelectedVariantComplete &&
-          !isSelectedVariantError &&
-          isSlowModel(selectedVariant?.model) && (
-          <div className="mb-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-900/20 dark:text-amber-200">
-            Slow, high quality model. May take 5-10 mins on some images/videos.
-          </div>
-        )}
-
         {!isViewingOlderVersion && <AgentActivity />}
 
         {/* Retry any AI-generated version. A completed older version can be
@@ -443,6 +423,7 @@ function Sidebar({
             )}
             <button
               onClick={regenerate}
+              disabled={!canGenerate}
               className="regenerate-btn flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-gray-600 dark:text-gray-300 border border-gray-300 dark:border-gray-600 rounded-lg hover:bg-gray-100 dark:hover:bg-zinc-800 transition-colors"
             >
               <LuRefreshCw className="w-3.5 h-3.5" />
@@ -607,9 +588,9 @@ function Sidebar({
                 </div>
                 <button
                   onClick={() => doUpdate(updateInstruction)}
-                  disabled={!updateInstruction.trim()}
+                  disabled={!canGenerate || !updateInstruction.trim()}
                   className={`rounded-xl p-2 transition-colors update-btn ${
-                    updateInstruction.trim()
+                    canGenerate && updateInstruction.trim()
                       ? "bg-violet-600 text-white hover:bg-violet-700 dark:bg-violet-500 dark:hover:bg-violet-400"
                       : "cursor-not-allowed bg-gray-200 text-gray-400 dark:bg-zinc-700 dark:text-zinc-500"
                   }`}

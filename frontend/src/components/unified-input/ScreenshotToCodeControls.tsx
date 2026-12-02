@@ -1,3 +1,5 @@
+import { editorText } from '../../lib/editor-language';
+import { useGenerationAccess } from '../../hooks/useGenerationAccess';
 import { useState } from "react";
 import {
   LuChevronDown,
@@ -70,11 +72,12 @@ export default function ScreenshotToCodeControls({
   isAssetExtractionEnabled,
   onAssetExtractionChange,
   onGenerate,
-  actionLabel = "Generate Code",
+  actionLabel = editorText("Generate Code", "生成代码"),
   loadingActionLabel = "Generating…",
   isActionLoading = false,
   actionTestId = "upload-generate",
 }: Props) {
+  const canGenerate = useGenerationAccess();
   const [instructionsOpen, setInstructionsOpen] = useState(false);
   const hasInstructions = textPrompt.trim().length > 0;
 
@@ -120,11 +123,11 @@ export default function ScreenshotToCodeControls({
             <span className="min-w-0 flex-1">
               <span className="flex items-center gap-2">
                 <span className="text-sm font-medium text-gray-600 dark:text-zinc-300">
-                  {hasInstructions ? "Additional instructions" : "Add instructions"}
+                  {hasInstructions ? editorText("Additional instructions", "补充说明") : editorText("Add instructions", "添加说明")}
                 </span>
                 {!hasInstructions && (
                   <span className="text-[11px] text-gray-400 dark:text-zinc-500">
-                    Optional
+                    {editorText("Optional", "可选")}
                   </span>
                 )}
               </span>
@@ -148,7 +151,7 @@ export default function ScreenshotToCodeControls({
                 value={textPrompt}
                 onChange={(event) => onTextPromptChange(event.target.value)}
                 onKeyDown={onTextInputKeyDown}
-                placeholder="Describe anything you want changed or emphasized…"
+                placeholder={editorText("Describe anything you want changed or emphasized…", "说明希望调整或突出的细节…")}
                 className="w-full resize-none rounded-lg border border-gray-200 bg-white px-3 py-2.5 text-sm text-gray-800 outline-none transition placeholder:text-gray-400 focus:border-gray-400 focus:ring-2 focus:ring-gray-100 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:focus:border-zinc-500 dark:focus:ring-zinc-800"
                 rows={2}
                 aria-label="Instructions for generated code"
@@ -170,7 +173,7 @@ export default function ScreenshotToCodeControls({
           <div className="w-full sm:w-56">
             <Button
               onClick={onGenerate}
-              disabled={isActionLoading}
+              disabled={!canGenerate || isActionLoading}
               className="w-full"
               size="lg"
               data-testid={actionTestId}
