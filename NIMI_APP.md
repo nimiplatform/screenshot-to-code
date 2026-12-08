@@ -12,7 +12,7 @@ Turn a screenshot into a page you can try, inspect and revise. Start with a refe
 
 **Your inputs.** The selected model may receive your screenshots, prompts, prototype code and edit history. Cloud routes can incur provider charges. Remove private details and secrets first. Generated pages may contain scripts and load network resources. The editor isolates its preview; exported code runs outside that boundary. Review it before opening it with sensitive data or publishing it. The App does not publish a site for you.
 
-**Shared design systems.** To reuse style instructions from the Web editor, open the desktop editor and allow the Web editor to use its design library in Home’s Integrations. Select the palette beside the output format to create or choose a design system. You can generate pages without a design system.
+**Shared design systems.** Design systems are saved in your Nimi App storage and stay available across both the desktop and Web editors. Select the palette beside the output format to create or choose a design system. You can generate pages without a design system.
 
 **Desktop and Web access.** The desktop App uses Nimi on this PC. Hosted Web requires a registered HTTPS source, sign-in and approval on your primary PC. In Home, open the imported edition to return to a project saved in that installation. URL capture and screen recording require you to select a window and allow screen capture on your device.
 

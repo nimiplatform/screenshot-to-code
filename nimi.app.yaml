@@ -1,22 +1,42 @@
+schema_version: 2
 app_id: io.github.nimiplatform.screenshot-to-code
 public_slug: screenshot-to-code
-display_name: Screenshot to Code
-version: 0.1.1
 profile: standalone
 manifest_role: submitted-input
+carriers:
+  - managed-web
+  - web
+locales:
+  en:
+    display_name: Screenshot to Code
+    summary: Start with a visual reference. Compare the generated page against it, point to a detail you want changed and inspect the HTML.
+  zh:
+    display_name: Screenshot to Code 截图转代码
+    summary: 从参考图生成页面，查看 HTML 源码，再点选预览里的具体元素，告诉模型你想改哪里。
+surface_tone: auto
 app_access:
   - runtime.consume
-  - integration.provide
-  - integration.consume
-capability_contract_refs:
-  - text.generate
-  - image.generate
-  - vision.locate
-required_standardized_feature_refs: []
+ai_slots:
+  - slot_id: main
+    capability_contract: text.generate
+    label: Code Generation
+    description: Multimodal text and tool-calling model for generating and editing HTML prototypes.
+    required: true
+  - slot_id: image
+    capability_contract: image.generate
+    label: Image Generation
+    description: Optional image generation and editing model for prototype illustrations and background masks.
+    required: false
+  - slot_id: locate
+    capability_contract: vision.locate
+    label: Asset Extraction
+    description: Optional vision localization model for cropping individual visual elements from screenshots.
+    required: false
+storage_policy:
+  kind: nimi-mediated-default
 local_development:
   electron:
     renderer_origin: http://127.0.0.1:1459
-    host_source_directory: src-electron
   web:
     origin: ""
     redirect_uri: ""
@@ -54,14 +74,7 @@ safety_profile:
     commercial_features: []
     sensitive_data_categories: []
   high_impact_decision_uses: []
-storage_policy:
-  kind: app-owned-os-storage
-  os_storage_disclosure:
-    - path_pattern: User-selected download destinations
-      purpose: Exported source code and project assets
-      expected_size_band: Varies with embedded images and recordings
 metadata:
-  summary: Turn screenshots and recordings into editable interface code, compare variants and refine selected elements.
   icon: assets/app-icon.png
   author: Abi Raja and Screenshot to Code contributors; Nimi adaptation contributors
   homepage_url: https://github.com/nimiplatform/screenshot-to-code
@@ -75,9 +88,7 @@ metadata:
     brand: { accent_color: '#4438AC', surface_tone: dark }
     locales:
       en:
-        display_name: Screenshot to Code
         tagline: Give a screenshot a working interface.
-        summary: Start with a visual reference. Compare the generated page against it, point to a detail you want changed and inspect the HTML.
         highlights:
           - id: rebuild
             title: From reference to preview
@@ -88,9 +99,7 @@ metadata:
             description: Select an element in the preview and describe the edit. Switch versions to compare the result.
             showcase_id: edit
       zh:
-        display_name: Screenshot to Code 截图转代码
         tagline: 把一张截图变成能操作的页面。
-        summary: 从参考图生成页面，查看 HTML 源码，再点选预览里的具体元素，告诉模型你想改哪里。
         introduction_file: NIMI_APP.zh.md
         highlights:
           - id: rebuild
