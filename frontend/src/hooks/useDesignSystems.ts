@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import type { NimiAppScope } from '@nimiplatform/kit/auth/app';
+import type { NimiAppScope } from '@nimiplatform/app-shell';
 import toast from 'react-hot-toast';
 import { createDesignSystemsClient, type DesignSystemPayload } from '../lib/design-systems';
 import type { DesignSystem } from '../types';
 
-export function useDesignSystems(scope: NimiAppScope | null, carrier: 'desktop' | 'web') {
-  const client = useMemo(() => scope && createDesignSystemsClient(scope, carrier), [scope, carrier]);
+export function useDesignSystems(scope: NimiAppScope | null) {
+  const client = useMemo(() => scope && createDesignSystemsClient(scope), [scope]);
   const [designSystems, setDesignSystems] = useState<DesignSystem[]>([]);
   const [loadedClient, setLoadedClient] = useState<typeof client>(null);
   useEffect(() => {

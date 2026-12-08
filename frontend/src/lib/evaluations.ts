@@ -1,6 +1,6 @@
 import { z } from "zod";
-import type { NimiAppScope } from "@nimiplatform/kit/auth/app";
-import { createNimiAppRecordStore } from "@nimiplatform/kit/core/app-record-storage";
+import type { NimiAppScope } from "@nimiplatform/app-shell";
+import { createAppRecordStore } from "./record-store";
 import { blobToBase64DataUrl } from "../components/recording/utils";
 import { runRecords } from "./run-journal";
 import { Stack } from "./stacks";
@@ -19,7 +19,7 @@ const sessionSchema = z.object({
 const sessionsSchema = z.object({ id: z.literal("sessions"), active: uuid, items: z.array(sessionSchema) });
 const resultSchema = z.object({
   id: uuid, sessionId: uuid, setId: uuid, filename: z.string(), batchId: uuid,
-  configRef: z.string(), revision: z.string(), model: z.string(), stack: z.enum(Stack),
+  slotId: z.string(), revision: z.string(), model: z.string(), stack: z.enum(Stack),
   created_at: z.iso.datetime(), status: z.enum(["completed", "failed", "cancelled", "unconfirmed"]),
   html: z.string(), error: z.string().nullable(), total_duration_ms: z.number().nonnegative().nullable(), journalId: uuid.nullable(),
 });
@@ -65,7 +65,7 @@ export async function importEvalInputs(files: File[]) {
 }
 
 export function outputGroupKey(result: EvalResult) {
-  return JSON.stringify([result.batchId, result.configRef]);
+  return JSON.stringify([result.batchId, result.slotId]);
 }
 export function commonOutputs(keys: string[], results: EvalResult[], rows: EvalInput[]) {
   if (!keys.length || new Set(keys).size !== keys.length) throw new Error("Choose distinct result groups.");
@@ -81,10 +81,10 @@ export function commonOutputs(keys: string[], results: EvalResult[], rows: EvalI
 
 export function evaluationData(scope: NimiAppScope) {
   const assets = scope.client.storage.assets;
-  const sets = createNimiAppRecordStore(assets, "eval-sets", value => setSchema.parse(value));
-  const inputs = (setId: string) => createNimiAppRecordStore(assets, `eval-inputs/${setId}`, value => rowSchema.parse(value));
-  const catalog = createNimiAppRecordStore(assets, "eval-library", value => sessionsSchema.parse(value));
-  const results = createNimiAppRecordStore(assets, "eval-results", value => resultSchema.parse(value));
+  const sets = createAppRecordStore(assets, "eval-sets", value => setSchema.parse(value));
+  const inputs = (setId: string) => createAppRecordStore(assets, `eval-inputs/${setId}`, value => rowSchema.parse(value));
+  const catalog = createAppRecordStore(assets, "eval-library", value => sessionsSchema.parse(value));
+  const results = createAppRecordStore(assets, "eval-results", value => resultSchema.parse(value));
   async function readRows(setId: string) {
     const [set, rows] = await Promise.all([sets.read(setId), inputs(setId).list()]);
     if (!set || rows.length !== set.filenames.length || set.filenames.some(name => !rows.some(row => row.filename === name))) {
@@ -131,22 +131,23 @@ export function evaluationData(scope: NimiAppScope) {
       const session = (await listSessions()).find(s => s.session_id === id);
       if (!session) throw new Error("Session not found.");
       const [rows, attempts, journals, defaultConfig] = await Promise.all([
-        readRows(session.setId), results.list(), runRecords(scope).list(), scope.client.aiConfig.get(),
+        readRows(session.setId), results.list(), runRecords(scope).list(), scope.client.aiConfig.get({ slotId: "main" }),
       ]);
       const cells = new Map<string,MatrixCell>();
       const defaults = new Set<string>();
-      function add(filename: string, model: string, ref: string|undefined, run: MatrixRun) {
+      const defaultSlotId = defaultConfig.record?.slotId ?? "main";
+      function add(filename: string, model: string, slotId: string|undefined, run: MatrixRun) {
         const key = JSON.stringify([filename,model]);
         const cell = cells.get(key) ?? {filename,model,runs:[]};
         cell.runs.push(run); cells.set(key, cell);
-        if (ref && ref === defaultConfig.record?.configRef) defaults.add(model);
+        if (slotId && slotId === defaultSlotId) defaults.add(model);
       }
-      for (const r of attempts.filter(r => r.sessionId === id)) add(r.filename,r.model,r.configRef,
+      for (const r of attempts.filter(r => r.sessionId === id)) add(r.filename,r.model,r.slotId,
         { ...r, run_id:r.id, source:"eval", total_cost_usd:null });
       for (const {run, html} of journals) {
         if (run.entry_point !== "editor" || !run.input_image_sha256 || run.created_at < session.created_at) continue;
         for (const row of rows.filter(input => input.sha256 === run.input_image_sha256)) {
-          add(row.filename,run.model,run.config_ref,{...run,source:"ui",html,journalId:run.run_id});
+          add(row.filename,run.model,run.slot_id,{...run,source:"ui",html,journalId:run.run_id});
         }
       }
       for (const cell of cells.values()) cell.runs.sort((a,b) => b.created_at.localeCompare(a.created_at));

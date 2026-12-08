@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import type { NimiAppScope } from '@nimiplatform/kit/auth/app';
+import type { NimiAppScope } from '@nimiplatform/app-shell';
 import toast from 'react-hot-toast';
 import { runRecords, type AgentRunRecord } from '../../lib/run-journal';
 import EvalNavigation from './EvalNavigation';

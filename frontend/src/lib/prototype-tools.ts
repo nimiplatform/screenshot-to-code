@@ -1,5 +1,5 @@
 import type { NimiMessagePart, NimiTool, NimiToolCall, NimiJsonObject } from '@nimiplatform/sdk/contracts';
-import type { NimiAppScope } from '@nimiplatform/kit/core/app-session';
+import type { NimiAppScope } from '@nimiplatform/app-shell';
 import type { NimiLocalAppScenarioJobSpec } from '@nimiplatform/sdk/app';
 import { blobToBase64DataUrl } from '../components/recording/utils';
 import { takeScreenshot } from './takeScreenshot';
@@ -31,7 +31,13 @@ export class PrototypeTools {
   private readonly assets=new Map<string,string>();
   private readonly screenshots:string[]=[];
   private readonly documentAssets:string[]=[];
-  constructor(private scope:NimiAppScope, private signal:AbortSignal, private params:FullGenerationSettings, private configRef:string, private uploads:Map<string,NimiMessagePart>) {
+  constructor(
+    private scope:NimiAppScope,
+    private signal:AbortSignal,
+    private params:FullGenerationSettings,
+    private uploads:Map<string,NimiMessagePart>,
+    private slots: { readonly image: string; readonly locate: string } = { image: 'image', locate: 'locate' },
+  ) {
     this.file=params.fileState?.content??'';
     for(const url of uploads.keys()) if(url.startsWith('data:image/')) this.screenshots.push(this.save(url));
     for (const image of new Set(this.file.match(/data:image\/(?:png|jpe?g|webp|gif);base64,[A-Za-z0-9+/]+=*/gi))) this.documentAssets.push(this.save(image));
@@ -48,11 +54,11 @@ export class PrototypeTools {
   get document(){return this.wrote?this.file:'';}
   private save(url:string){const name=`s2c-asset://${crypto.randomUUID()}`; this.assets.set(name,url); return name;}
   resolveAssets(html:string){return html.replace(/s2c-asset:\/\/[\da-f-]+/gi,name=>{const value=this.assets.get(name);if(!value)throw new Error('Unknown prototype asset reference.');return value;});}
-  private async job(spec:NimiLocalAppScenarioJobSpec) {
+  private async job(spec:NimiLocalAppScenarioJobSpec, slotId:string) {
     const jobs = this.scope.client.ai.scenarioJobs;
     this.signal.throwIfAborted();
     try {
-      const { job } = await jobs.submit(spec, {configRef:this.configRef});
+      const { job } = await jobs.submit(spec, { selection: { slotId } });
       const stop = () => { void jobs.cancel(job.jobId, 'Cancelled by the editor').catch(() => {}); };
       this.signal.addEventListener('abort', stop, {once:true});
       try {
@@ -97,10 +103,13 @@ export class PrototypeTools {
         referenceImageArtifactId = artifact.artifactId;
       }
     }
+    const inputs = referenceImageArtifactId
+      ? [{ role: 'reference' as const, mediaKind: 'image' as const, ref: { artifactId: referenceImageArtifactId } }]
+      : undefined;
     const result = await this.job({
       type:'image-generate', prompt, negativePrompt:'', size:'', aspectRatio:'', quality:'', style:'',
-      referenceImages:[], referenceImageArtifactId, mask:'', responseFormat:'',
-    });
+      ...(inputs ? { inputs } : {}),
+    }, this.slots.image);
     const artifact = result.job.artifacts.find(a => a.mimeType.startsWith('image/'));
     if (!artifact) throw new Error('Image job completed without an image.');
     const body = artifact.bytes.length ? artifact : await this.scope.client.ai.artifacts.read(artifact.artifactId);
@@ -195,7 +204,7 @@ export class PrototypeTools {
         const input = this.uploads.get(source);
         if (input?.type !== 'artifact-ref' || !input.artifactId) throw new Error('No such screenshot.');
         const description = text(a.description);
-        const {visionLocate} = await this.job({type:'vision-locate',imageArtifactId:input.artifactId,query:description,geometry:'box'});
+        const {visionLocate} = await this.job({type:'vision-locate',imageArtifactId:input.artifactId,query:description,geometry:'box'}, this.slots.locate);
         if (!visionLocate || visionLocate.imageArtifactId !== input.artifactId || visionLocate.locations.length !== 1 || visionLocate.locations[0].type !== 'box') {
           throw new Error('No unique matching asset in screenshot.');
         }

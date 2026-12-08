@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type SetStateAction } from 'react';
-import { createNimiAppRecordStore } from '@nimiplatform/kit/core/app-record-storage';
-import type { NimiAppScope } from '@nimiplatform/kit/auth/app';
+import { createAppRecordStore } from '../lib/record-store';
+import type { NimiAppScope } from '@nimiplatform/app-shell';
 import toast from 'react-hot-toast';
 import { z } from 'zod';
 import { AppTheme, EditorTheme, type Settings } from '../types';
@@ -13,7 +13,7 @@ type Prefs=z.infer<typeof schema>;
 const defaults:Prefs={ id:'editor', appTheme:AppTheme.SYSTEM, settings:{recordRuns:false,isImageGenerationEnabled:true,editorTheme:EditorTheme.COBALT,generatedCodeConfig:Stack.HTML_TAILWIND,selectedDesignSystemId:null,isTermOfServiceAccepted:false} };
 
 export function useEditorPreferences(scope:NimiAppScope|null) {
-  const store=useMemo(()=>scope&&createNimiAppRecordStore(scope.client.storage.assets,'preferences',v=>schema.parse(v)),[scope]);
+  const store=useMemo(()=>scope&&createAppRecordStore(scope.client.storage.assets,'preferences',v=>schema.parse(v)),[scope]);
   const [prefs,show]=useState(defaults), live=useRef({current:defaults,ready:false});
   const queue=useRef(Promise.resolve());
   useEffect(()=>{

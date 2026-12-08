@@ -10,7 +10,7 @@ import {
   BsPinAngleFill,
 } from "react-icons/bs";
 
-import type { NimiAppScope } from "@nimiplatform/kit/auth/app";
+import type { NimiAppScope } from "@nimiplatform/app-shell";
 import { evaluationData, type EvalSession, type MatrixRun, type SessionMatrix } from "../../lib/evaluations";
 import { openIsolatedPreview } from "../preview/open-preview";
 import EvalNavigation from "./EvalNavigation";

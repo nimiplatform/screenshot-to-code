@@ -3,7 +3,7 @@ import toast from "react-hot-toast";
 import { BsBoxArrowUpRight } from "react-icons/bs";
 import { useSearchParams } from "react-router-dom";
 
-import type { NimiAppScope } from '@nimiplatform/kit/auth/app';
+import type { NimiAppScope } from '@nimiplatform/app-shell';
 import { runRecords, type AgentRunSummary, type AgentRunRecord } from '../../lib/run-journal';
 import { openIsolatedPreview } from '../preview/open-preview';
 import EvalNavigation from "./EvalNavigation";

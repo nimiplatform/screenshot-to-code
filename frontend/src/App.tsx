@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useNimiTheme } from '@nimiplatform/kit/ui';
-import { generateCode, generationRecords } from "./generateCode";
+import { generateCode } from "./generateCode";
 import { AppState, AppTheme } from "./types";
 import { NEW_DESIGN_SYSTEM_CONTENT } from "./lib/design-systems";
-import type { NimiAppScope } from '@nimiplatform/kit/auth/app';
+import type { NimiAppScope } from '@nimiplatform/app-shell';
+import { useNimiShell } from './lib/nimi-shell-context';
 import { useEditorPreferences } from './hooks/useEditorPreferences';
 
 import toast from "react-hot-toast";
@@ -42,7 +42,7 @@ import DesignSystemsModal from "./components/settings/DesignSystemsModal";
 import { AiEditCommit } from "./components/commits/types";
 import { createCommit } from "./components/commits/utils";
 
-function App({ scope, carrier }: { scope: NimiAppScope | null; carrier: 'desktop' | 'web' }) {
+function App({ scope }: { scope: NimiAppScope | null }) {
   const {
     // Inputs
     inputMode,
@@ -85,7 +85,7 @@ function App({ scope, carrier }: { scope: NimiAppScope | null; carrier: 'desktop
     setSelectedElement,
   } = useAppStore();
 
-  const { setScheme } = useNimiTheme();
+  const { slots, openModelDrawer } = useNimiShell();
   const { settings, setSettings, appTheme, setAppTheme } = useEditorPreferences(scope);
 
   const generation = useRef<AbortController | null>(null);
@@ -106,38 +106,29 @@ function App({ scope, carrier }: { scope: NimiAppScope | null; carrier: 'desktop
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [modelNotice, setModelNotice] = useState('');
   const [canGenerate, setCanGenerate] = useState(false);
-  const creating = appState === AppState.INITIAL;
   useEffect(() => {
     setCanGenerate(false);
     setModelNotice('');
     if (!scope || isSettingsOpen) return;
     let current = true;
     async function readReadiness(connected: NimiAppScope) {
-      const config = await connected.client.aiConfig.get({includeRecords: true});
-      let configured = false;
-      for (const record of generationRecords(config, creating)) {
-        if (!current || connected.signal.aborted) return;
-        const snapshot = record.configRef === config.record?.configRef
-          ? config : await connected.client.aiConfig.get({configRef: record.configRef});
-        if (!current || connected.signal.aborted) return;
-        const selection = snapshot.effectiveSelections.find(item => item.capabilityContract === 'text.generate');
-        if (selection?.state === 'ready') {
-          setCanGenerate(true);
-          return;
-        }
-        if (selection && selection.state !== 'missing') configured = true;
+      const snapshot = await connected.client.aiConfig.get({ slotId: 'main' });
+      if (!current || connected.signal.aborted) return;
+      const selection = snapshot.effectiveSelections.find(item => item.capabilityContract === 'text.generate');
+      if (selection?.state === 'ready') {
+        setCanGenerate(true);
+        return;
       }
-      if (current && !connected.signal.aborted) {
-        setModelNotice(configured
-          ? editorText('Your text model is configured but not ready. Check its settings.', '当前文本模型尚未就绪，请检查模型配置。')
-          : editorText('Choose a text model with image input and tools to generate pages from screenshots.', '选择支持图片和工具调用的文本模型，即可从截图生成页面。'));
-      }
+      const configured = Boolean(selection && selection.state !== 'missing');
+      setModelNotice(configured
+        ? editorText('Your text model is configured but not ready. Check its settings.', '当前文本模型尚未就绪，请检查模型配置。')
+        : editorText('Choose a text model with image input and tools to generate pages from screenshots.', '选择支持图片和工具调用的文本模型，即可从截图生成页面。'));
     }
     void readReadiness(scope).catch(error => {
       if (current && !scope.signal.aborted) setModelNotice(error instanceof Error ? error.message : String(error));
     });
     return () => { current = false; };
-  }, [scope, isSettingsOpen, creating]);
+  }, [scope, isSettingsOpen, slots.main]);
   const generationEnabled = Boolean(scope) && canGenerate && !isSettingsOpen;
   const [mobilePane, setMobilePane] = useState<"preview" | "chat">("preview");
   const [isDesignSystemsModalOpen, setIsDesignSystemsModalOpen] =
@@ -150,7 +141,7 @@ function App({ scope, carrier }: { scope: NimiAppScope | null; carrier: 'desktop
     createDesignSystem,
     updateDesignSystem,
     deleteDesignSystem,
-  } = useDesignSystems(scope, carrier);
+  } = useDesignSystems(scope);
 
   const setSelectedDesignSystemId = useCallback(
     (id: string | null) => {
@@ -216,7 +207,8 @@ function App({ scope, carrier }: { scope: NimiAppScope | null; carrier: 'desktop
       const isDark =
         appTheme === AppTheme.DARK ||
         (appTheme === AppTheme.SYSTEM && mediaQuery.matches);
-      setScheme(isDark ? "dark" : "light");
+      document.documentElement.classList.toggle("dark", isDark);
+      document.documentElement.dataset.theme = isDark ? "dark" : "light";
     };
 
     applyTheme();
@@ -231,7 +223,7 @@ function App({ scope, carrier }: { scope: NimiAppScope | null; carrier: 'desktop
     return () => {
       mediaQuery.removeEventListener("change", onChange);
     };
-  }, [appTheme, setScheme]);
+  }, [appTheme]);
 
   const getAssetsById = () => useProjectStore.getState().assetsById;
 
@@ -893,8 +885,12 @@ function App({ scope, carrier }: { scope: NimiAppScope | null; carrier: 'desktop
               : "lg:pl-16"
         } ${isCodingOrReady && !isSettingsOpen && mobilePane === "chat" ? "hidden lg:flex" : ""}`}
       >
+        <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-b border-gray-200 bg-white/95 px-4 py-2 dark:border-zinc-800 dark:bg-zinc-950/95">
+          <nimi-model-pill slot-id="main" />
+          <nimi-status-pill variant="compact" align="end" />
+        </div>
         {scope && modelNotice && !isSettingsOpen && <aside className="mx-auto mt-3 flex w-full max-w-3xl flex-wrap items-center gap-2 px-4 text-sm" role="status">
-          <span>{modelNotice}</span><button className="font-medium underline" onClick={()=>setIsSettingsOpen(true)}>{editorText("Model settings", "模型设置")}</button>
+          <span>{modelNotice}</span><button className="font-medium underline" onClick={()=>openModelDrawer('main')}>{editorText("Choose model", "选择模型")}</button>
         </aside>}
         {isSettingsOpen && (
           <SettingsTab

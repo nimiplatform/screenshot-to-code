@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
-import type { NimiAppScope } from "@nimiplatform/kit/core/app-session";
+import type { NimiAppScope } from "@nimiplatform/app-shell";
 import { readEvalFiles, type OutputFileGroup } from "../../lib/eval-output-files";
 import { evaluationData } from "../../lib/evaluations";
 import { Dialog, DialogContent, DialogTrigger } from "../ui/dialog";

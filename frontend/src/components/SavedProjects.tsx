@@ -1,7 +1,7 @@
 import { editorText as t } from '../lib/editor-language';
 import { useState } from 'react';
 import { LuFolder } from 'react-icons/lu';
-import type { NimiAppScope } from '@nimiplatform/kit/auth/app';
+import type { NimiAppScope } from '@nimiplatform/app-shell';
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from './ui/dialog';
 import { Input } from './ui/input';
 import { Button } from './ui/button';

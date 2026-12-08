@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import { createNimiAppRecordStore } from '@nimiplatform/kit/core/app-record-storage';
-import type { NimiAppScope } from '@nimiplatform/kit/auth/app';
+import { createAppRecordStore } from './record-store';
+import type { NimiAppScope } from '@nimiplatform/app-shell';
 import { useAppStore } from '../store/app-store';
 import { useProjectStore } from '../store/project-store';
 import { AppState } from '../types';
@@ -29,7 +29,7 @@ const schema = z.object({ version: z.literal(1), id: z.uuid(), savedAt: z.iso.da
   }
 });
 export type SavedProject = z.infer<typeof schema>;
-export function savedProjects(scope:NimiAppScope) { return createNimiAppRecordStore(scope.client.storage.assets,'projects',value => schema.parse(value)); }
+export function savedProjects(scope:NimiAppScope) { return createAppRecordStore(scope.client.storage.assets,'projects',value => schema.parse(value)); }
 export function captureProject(title:string): SavedProject {
   const { commits, head, latestCommitHash, inputMode, initialPrompt, referenceImages, assetsById } = useProjectStore.getState();
   const { updateInstruction, updateImages, appState } = useAppStore.getState();

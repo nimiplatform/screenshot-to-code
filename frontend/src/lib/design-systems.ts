@@ -1,40 +1,54 @@
-import type { NimiAppScope } from '@nimiplatform/kit/auth/app';
-import { designLibrary, LIBRARY_ID, operations, parseDesignSystem, type DesignSystemPayload } from '../../../src-electron/design-library';
+import type { NimiAppScope } from '@nimiplatform/app-shell';
+import type { DesignSystem } from '../types';
+import { createAppRecordStore } from './record-store';
 
-export type { DesignSystemPayload };
+export type DesignSystemPayload = Pick<DesignSystem, 'name' | 'content'>;
 export const NEW_DESIGN_SYSTEM_CONTENT = '';
 
-export function createDesignSystemsClient(scope: NimiAppScope, carrier: 'desktop' | 'web') {
-  if (carrier === 'desktop') return designLibrary(scope.client.storage.assets, scope.signal);
-  const { signal, client: { integration } } = scope;
-  async function call(operation: string, input: object): Promise<unknown> {
-    signal.throwIfAborted();
-    const targets = (await integration.listCatalog()).filter(row => row.integrationId === LIBRARY_ID && row.available && row.permittedOperations.includes(operation));
-    if (targets.length !== 1) throw new Error(targets.length ? 'Select a single desktop design library in Home.' : 'Open the desktop editor and allow its design library in Home.');
-    signal.throwIfAborted();
-    let result = await integration.invoke({ targetRef: targets[0].targetRef, operation, inputJson: JSON.stringify(input) });
-    while (result.status === 'accepted') {
-      await new Promise(resolve => setTimeout(resolve, 200)); signal.throwIfAborted();
-      result = await integration.getCall({ callId: result.callId });
-    }
-    signal.throwIfAborted();
-    if (result.status !== 'completed') throw new Error(result.errorCode || `Design request ${result.status}.`);
-    return JSON.parse(result.resultJson);
+export function parseDesignSystem(value: unknown): DesignSystem {
+  if (!value || typeof value !== 'object') throw new Error('Invalid design system.');
+  const { id, name, content, createdAt, updatedAt } = value as Record<string, unknown>;
+  if (
+    typeof id !== 'string' || !id ||
+    typeof name !== 'string' || !name.trim() ||
+    typeof content !== 'string' ||
+    typeof createdAt !== 'string' || !Number.isFinite(Date.parse(createdAt)) ||
+    typeof updatedAt !== 'string' || !Number.isFinite(Date.parse(updatedAt))
+  ) {
+    throw new Error('Invalid design system.');
   }
+  return { id, name: name.trim(), content, createdAt, updatedAt };
+}
+
+export function createDesignSystemsClient(scope: NimiAppScope) {
+  const { signal, client } = scope;
+  const records = createAppRecordStore(client.storage.assets, 'design-systems', parseDesignSystem);
   return {
-    async fetchDesignSystems() {
-      const result = await call(operations.list, {});
-      if (!result || typeof result !== 'object' || !('records' in result) || !Array.isArray(result.records)) throw new Error('Invalid design library response.');
-      return result.records.map(parseDesignSystem);
+    fetchDesignSystems: () => records.list(),
+    async createDesignSystem(payload: DesignSystemPayload) {
+      const now = new Date().toISOString();
+      const record = parseDesignSystem({
+        ...payload,
+        id: crypto.randomUUID(),
+        createdAt: now,
+        updatedAt: now,
+      });
+      signal.throwIfAborted();
+      await records.write(record, null);
+      return record;
     },
-    async createDesignSystem(payload: DesignSystemPayload) { return parseDesignSystem(await call(operations.create, payload)); },
     async updateDesignSystem(id: string, changes: Partial<DesignSystemPayload>) {
-      if (typeof changes.name !== 'string' || typeof changes.content !== 'string') throw new Error('Supply both the revised name and instructions.');
-      return parseDesignSystem(await call(operations.update, { id, ...changes }));
+      const current = await records.readVersion(id);
+      if (!current) throw new Error('This design system no longer exists.');
+      signal.throwIfAborted();
+      const record = parseDesignSystem({
+        ...current.record,
+        ...changes,
+        updatedAt: new Date().toISOString(),
+      });
+      await records.write(record, current.sha256);
+      return record;
     },
-    async deleteDesignSystem(id: string) {
-      const result = await call(operations.remove, { id });
-      if (!result || typeof result !== 'object' || !('removed' in result) || result.removed !== true) throw new Error('Deletion was not confirmed.');
-    },
+    deleteDesignSystem: (id: string) => records.remove(id),
   };
 }

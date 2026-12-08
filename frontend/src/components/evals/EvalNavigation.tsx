@@ -63,12 +63,15 @@ function EvalNavigation() {
         </Link>
       </div>
       
-      <Link
-        to="/"
-        className="text-sm text-gray-300 hover:text-white transition-colors"
-      >
-        ← Back to app
-      </Link>
+      <div className="flex items-center gap-3">
+        <nimi-status-pill variant="compact" align="end" />
+        <Link
+          to="/"
+          className="text-sm text-gray-300 hover:text-white transition-colors"
+        >
+          ← Back to app
+        </Link>
+      </div>
     </div>
   );
 }
