@@ -100,7 +100,6 @@ metadata:
             showcase_id: edit
       zh:
         tagline: 把一张截图变成能操作的页面。
-        introduction_file: NIMI_APP.zh.md
         highlights:
           - id: rebuild
             title: 从参考图到页面预览

@@ -4,15 +4,15 @@
   "author": "Abi Raja and Screenshot to Code contributors; Nimi adaptation contributors",
   "license": "MIT",
   "dependencies": {
-    "@nimiplatform/app-shell": "^0.24.0-rc.32",
-    "@nimiplatform/sdk": "^0.24.0-rc.20",
+    "@nimiplatform/app-shell": "^0.25.0-rc.1",
+    "@nimiplatform/sdk": "^0.25.0-rc.1",
     "i18next": "^26.7.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-i18next": "^17.0.0"
   },
   "devDependencies": {
-    "@nimiplatform/app-tools": "^0.16.0-rc.37",
+    "@nimiplatform/app-tools": "^0.16.0-rc.43",
     "@nimiplatform/nimi-coding": "0.7.1",
     "@tailwindcss/vite": "^4.3.5",
     "@types/node": "^24.19.2",
@@ -43,5 +43,8 @@
     "frontend",
     "backend"
   ],
-  "packageManager": "pnpm@10.34.7"
+  "engines": {
+    "node": ">=24.24.0 <25.0.0"
+  },
+  "packageManager": "pnpm@10.34.9"
 }

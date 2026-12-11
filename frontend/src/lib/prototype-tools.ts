@@ -99,7 +99,7 @@ export class PrototypeTools {
         const blob = await (await fetch(source, {signal:this.signal})).blob();
         const mimeType = blob.type;
         if (mimeType !== 'image/png' && mimeType !== 'image/jpeg' && mimeType !== 'image/webp' && mimeType !== 'image/gif') throw new Error('Unsupported edit input.');
-        const artifact = await this.scope.client.ai.artifacts.upload({mimeType, bytes:new Uint8Array(await blob.arrayBuffer())});
+        const artifact = await this.scope.client.ai.artifacts.uploadStream({ mimeType, body:new Uint8Array(await blob.arrayBuffer()), signal: this.signal });
         referenceImageArtifactId = artifact.artifactId;
       }
     }
@@ -126,7 +126,7 @@ export class PrototypeTools {
     for (const viewport of viewports) {
       const png = await takeScreenshot(html, viewport, this.signal);
       this.signal.throwIfAborted();
-      const artifact = await this.scope.client.ai.artifacts.upload({mimeType:'image/png', bytes:new Uint8Array(await png.arrayBuffer())});
+      const artifact = await this.scope.client.ai.artifacts.uploadStream({ mimeType:'image/png', body:new Uint8Array(await png.arrayBuffer()), signal: this.signal });
       screenshots.push({viewport,full_page:true,image_url:await blobToBase64DataUrl(png),status:'ok'});
       attachments.push({type:'artifact-ref',artifactId:artifact.artifactId,mediaType:artifact.mimeType,displayName:`preview_${viewport}.png`});
     }

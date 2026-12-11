@@ -1,6 +1,6 @@
 # Screenshot to Code for Nimi
 
-The `nimi` branch integrates the upstream editor, not a separate demo. See the [English introduction](NIMI_APP.md) or [中文介绍](NIMI_APP.zh.md). Abi Raja's original [MIT license](LICENSE) applies; the Electron scaffold has its own [notice](licenses/nimi-app-template.txt).
+The `nimi` branch integrates the upstream editor, not a separate demo. See the [English introduction](NIMI_APP.md) or [中文介绍](NIMI_APP.zh-CN.md). Abi Raja's original [MIT license](LICENSE) applies; the Electron scaffold has its own [notice](licenses/nimi-app-template.txt).
 
 ## Develop this edition
 

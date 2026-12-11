@@ -100,7 +100,7 @@ export async function generateCode(
           if (p.recordRuns && !target && !firstImageDigest && mime.startsWith('image/')) {
             firstImageDigest = await inputDigest(bytes);
           }
-          const artifact = await scope.client.ai.artifacts.upload({ bytes: new Uint8Array(bytes), mimeType: mime });
+          const artifact = await scope.client.ai.artifacts.uploadStream({ body: new Uint8Array(bytes), mimeType: mime, signal });
           signal.throwIfAborted();
           part = { type: 'artifact-ref', artifactId: artifact.artifactId, mediaType: artifact.mimeType };
           uploads.set(url, part);
