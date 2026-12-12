@@ -4,6 +4,10 @@ import { generateCode } from "../generateCode";
 import { EditorTheme, type FullGenerationSettings } from "../types";
 import { Stack } from "./stacks";
 import { PrototypeTools } from "./prototype-tools";
+import { buildCreateRetry, buildUpdateGenerationRequest, buildUserHistoryMessage, initialVariants, retryTarget } from "./prompt-history";
+import { captureProject, openSavedProject } from "./saved-project";
+import { useProjectStore } from "../store/project-store";
+import type { Commit } from "../components/commits/types";
 
 const settings: FullGenerationSettings = {
   primary: { slotId: "main", revision: "1", name: "Code" },
@@ -101,10 +105,10 @@ describe("optional editor comparisons", () => {
       signal: new AbortController().signal,
       client: {
         aiConfig: {
-          get: async ({ slotId }: { slotId: string }) => ({
+          get: jest.fn(async ({ slotId }: { slotId: string }) => ({
             revision: slotId === "compare" ? revision : "1",
-            effectiveSelections: [{ capabilityContract: "text.generate", state: "ready" }],
-          }),
+            effectiveSelections: [{ capabilityContract: slotId === "locate" ? "vision.locate" : "text.generate", state: "ready" }],
+          })),
         },
         ai: { artifacts: { uploadStream: uploads } },
         storage: { assets: {} },
@@ -125,6 +129,99 @@ describe("optional editor comparisons", () => {
   }
 
   const comparison = { slotId: "compare", revision: "2", name: "Comparison" };
+
+  test("a changed local comparison blocks the retry before upload, even if the slot revision is unchanged", async () => {
+    const { scope, ui, uploads } = setup();
+    const primary = { ...comparison, localLoadoutRef: "studio", localLoadoutRevision: "1" };
+    (scope.client.aiConfig.get as jest.Mock).mockResolvedValueOnce({
+      revision: "2", effectiveSelections: [{
+        capabilityContract: "text.generate", state: "ready", localLoadoutRevision: "2",
+        resource: { oneofKind: "local", local: { loadoutRef: "studio" } },
+      }],
+    });
+    await generateCode(scope, scope.signal, {
+      ...settings, primary, inputMode: "image", prompt: { text: "", images: ["data:image/png;base64,AQ=="] },
+    }, ui);
+    expect(uploads).not.toHaveBeenCalled();
+    expect(createNimiLocalAppTextModel).not.toHaveBeenCalled();
+    expect(ui.onCancel).toHaveBeenCalledWith("request_failed", expect.stringMatching(/changed/));
+  });
+
+  test("retrying a saved failed comparison sends one request to that model, even with identical labels", async () => {
+    const { scope, ui } = setup();
+    const store = useProjectStore.getState();
+    const choices = [settings.primary, { ...comparison, name: "Code" }];
+    const variants = initialVariants(choices, [buildUserHistoryMessage("first")]);
+    variants[0].status = "complete";
+    variants[0].code = "<main/>";
+    variants[1].status = "error";
+    variants[1].history = [buildUserHistoryMessage("second")];
+    const commit = {
+      type: "ai_create" as const, hash: "first", parentHash: null, dateCreated: new Date(),
+      isCommitted: false, selectedVariantIndex: 1,
+      inputs: { text: "Create", images: [], extractAssets: false },
+      variants,
+    };
+    store.resetCommits();
+    store.addCommit(commit);
+    store.setHead(commit.hash);
+    const saved = captureProject("Two options");
+    store.resetCommits();
+    openSavedProject(saved);
+    const restored = useProjectStore.getState().commits[commit.hash];
+    if (restored.type !== "ai_create") throw new Error("Expected a saved create");
+    const retry = buildCreateRetry(restored, "text");
+    const primary = retryTarget(restored, choices).model;
+    if (!primary) throw new Error("Expected the selected comparison model");
+    await generateCode(scope, scope.signal, { ...settings, ...retry, primary }, ui);
+    expect(createNimiLocalAppTextModel).toHaveBeenCalledTimes(1);
+    expect(createNimiLocalAppTextModel).toHaveBeenCalledWith(scope.client.ai, {
+      selection: { slotId: "compare", expectedRevision: "2" },
+    });
+    expect(ui.onSetCode).toHaveBeenCalledWith("<main>compare</main>", 0);
+    expect(retry.variantHistory).toEqual(commit.variants[1].history);
+    expect(restored.variants[0].code).toBe("<main/>");
+    expect(retryTarget(restored, [settings.primary]).error).toMatch(/unavailable/);
+    expect(retryTarget(restored, [{ ...comparison, revision: "3" }]).error).toMatch(/changed/);
+    const retriedEdit = { ...restored, type: "ai_edit" as const, selectedVariantIndex: 0, variants: initialVariants([primary], retry.variantHistory) };
+    expect(retryTarget(retriedEdit, choices).model).toEqual(choices[1]);
+    expect(retryTarget({ ...restored, selectedVariantIndex: 0 }, choices).model).toEqual(choices[0]);
+    expect(retryTarget({ ...retriedEdit, variants: [{ code: "", model: "Code", history: [] }] }, choices).error).toMatch(/no saved/);
+  });
+
+  test.each([false, true])("edits and retries keep screenshot extraction set to %s", async (extractAssets) => {
+    const { scope, ui } = setup();
+    const image = "data:image/png;base64,AQ==";
+    const parentCommit: Commit = {
+      type: "ai_create", hash: "first", parentHash: null, dateCreated: new Date(),
+      isCommitted: true, selectedVariantIndex: 0,
+      inputs: { text: "Create", images: [image], extractAssets },
+      variants: [{ code: "<main/>", history: [buildUserHistoryMessage("Create", ["ref"])] }],
+    };
+    const params = {
+      inputMode: "image" as const, parentCommit, imageAssetIds: [],
+      getAssetsById: () => ({ ref: { id: "ref", type: "image" as const, dataUrl: image } }),
+    };
+    const edit = buildUpdateGenerationRequest({ ...params, prompt: { text: "Edit", images: [] } });
+    const retry = buildUpdateGenerationRequest({ ...params, prompt: edit.prompt });
+    const next = buildUpdateGenerationRequest({
+      ...params,
+      parentCommit: { ...parentCommit, type: "ai_edit", inputs: edit.prompt },
+      prompt: { text: "Edit again", images: [] },
+    });
+    const streamText = jest.fn().mockResolvedValue([{ type: "text-delta", text: "ok" }]);
+    (createNimiLocalAppTextModel as jest.Mock).mockReturnValue({ streamText });
+    for (const request of [edit, retry, next]) {
+      await generateCode(scope, scope.signal, { ...settings, ...request }, ui);
+      const names = streamText.mock.calls.at(-1)?.[0].tools.map(({ name }: { name: string }) => name);
+      expect(names).toContain("save_assets");
+      expect(names.includes("extract_assets")).toBe(extractAssets);
+      expect(request.prompt.extractAssets).toBe(extractAssets);
+    }
+    expect((scope.client.aiConfig.get as jest.Mock).mock.calls.filter(([query]) => query.slotId === "locate"))
+      .toHaveLength(extractAssets ? 3 : 0);
+    expect(ui.onComplete).toHaveBeenCalledTimes(3);
+  });
 
   test("one shared screenshot produces two independent versions when selected", async () => {
     const { scope, uploads, ui } = setup();

@@ -1,4 +1,4 @@
-import { PromptContent, PromptMessageRole } from "../../types";
+import { GenerationModel, PromptContent, PromptMessageRole } from "../../types";
 
 export type CommitHash = string;
 
@@ -38,6 +38,7 @@ export type Variant = {
   thinkingDuration?: number;
   agentEvents?: AgentEvent[];
   model?: string;
+  selection?: Omit<GenerationModel, "name">;
 };
 
 export type BaseCommit = {

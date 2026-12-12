@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { getNimiShell, waitForNimiShell, type NimiShellElement } from '@nimiplatform/app-shell';
 import type { GenerationModel } from '../types';
+import { generationModel } from './generation-model';
 import { NimiShellContext } from './nimi-shell-context';
 
 function editorState(shell: NimiShellElement | null) {
@@ -43,11 +44,7 @@ export function NimiShellProvider({ children }: { children: ReactNode }) {
         const snapshot = await scope.client.aiConfig.get({ slotId });
         const text = snapshot.effectiveSelections.find(item => item.capabilityContract === 'text.generate');
         if (text?.state !== 'ready') return null;
-        const resource = text.resource;
-        const name = resource?.oneofKind === 'local' ? resource.local.label
-          : resource?.oneofKind === 'cloud' ? resource.cloud.target.label || resource.cloud.target.target.modelId
-          : resource?.oneofKind === 'external' ? resource.external.target.displayName || resource.external.target.modelName : '';
-        return { slotId, revision: snapshot.revision, name: name || label || slotId };
+        return generationModel(slotId, snapshot.revision, text, label);
       }));
       if (revision === turn && !scope.signal.aborted) {
         setModels(choices.flatMap(result => result.status === 'fulfilled' && result.value ? [result.value] : []));

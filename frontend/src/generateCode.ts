@@ -1,9 +1,10 @@
-import { collectNimiTextStream, createNimiLocalAppTextModel, type NimiAIConfigEffectiveSelection, type NimiAppAIConfigSelection } from '@nimiplatform/sdk/ai';
+import { collectNimiTextStream, createNimiLocalAppTextModel, type NimiAIConfigEffectiveSelection, type NimiAIConfigSnapshot, type NimiAppAIConfigSelection } from '@nimiplatform/sdk/ai';
 import type { NimiMessage, NimiMessagePart, NimiRunEvent, NimiTextTurnItem } from '@nimiplatform/sdk/contracts';
 import type { NimiAppScope } from '@nimiplatform/app-shell';
 import { extractNimiErrorFields } from '@nimiplatform/sdk/types';
 import { inputDigest } from './lib/evaluations';
-import type { FullGenerationSettings } from './types';
+import type { FullGenerationSettings, GenerationModel } from './types';
+import { generationModel, sameGenerationModel } from './lib/generation-model';
 import { STACK_DESCRIPTIONS } from './lib/stacks';
 import { PrototypeTools, ModelJobError } from './lib/prototype-tools';
 import { RunJournal, runRecords } from './lib/run-journal';
@@ -52,6 +53,16 @@ async function toolSelection(scope: NimiAppScope, slotId: string, capability: st
   }
 }
 
+function checkedTextModel(expected: GenerationModel, snapshot: NimiAIConfigSnapshot) {
+  const route = snapshot.effectiveSelections.find(item => item.capabilityContract === 'text.generate');
+  if (route?.state !== 'ready') throw new Error('The selected code generation model is unavailable.');
+  const model = generationModel(expected.slotId, snapshot.revision, route, expected.name);
+  if (!sameGenerationModel(expected, model)) {
+    throw new Error('The selected model configuration changed. Refresh and review it before running.');
+  }
+  return { model, route };
+}
+
 export async function generateCode(
   scope: NimiAppScope,
   cancel: AbortSignal,
@@ -66,15 +77,8 @@ export async function generateCode(
       p.isImageGenerationEnabled ? toolSelection(scope, 'image', 'image.generate') : undefined,
       p.isAssetExtractionEnabled !== false ? toolSelection(scope, 'locate', 'vision.locate') : undefined,
     ]);
-    if (selected.revision !== p.primary.revision) {
-      throw new Error('The selected model configuration changed. Refresh and review it before running.');
-    }
     signal.throwIfAborted();
-
-    const textSelection = selected.effectiveSelections.find((item) => item.capabilityContract === 'text.generate');
-    if (textSelection?.state !== 'ready') {
-      throw new Error('Choose a ready text generation model before generating.');
-    }
+    const primary = checkedTextModel(p.primary, selected);
 
     const messages: NimiMessage[] = [{
       role: 'system',
@@ -134,11 +138,7 @@ export async function generateCode(
     }
     signal.throwIfAborted();
 
-    const resource = textSelection.resource;
-    const label = resource?.oneofKind === 'local' ? resource.local.label
-      : resource?.oneofKind === 'cloud' ? resource.cloud.target.label || resource.cloud.target.target.modelId
-      : resource?.oneofKind === 'external' ? resource.external.target.displayName || resource.external.target.modelName : '';
-    const variants = [{ slotId: activeSlotId, revision: selected.revision, name: label || p.primary.name }];
+    const variants = [primary.model];
     if (p.entryPoint === 'editor' && p.generationType === 'create' && p.comparison) variants.push(p.comparison);
     ui.onVariantCount?.(variants.length);
     ui.onVariantModels?.(variants.map(item => item.name));
@@ -151,11 +151,8 @@ export async function generateCode(
       let error: string | null = null;
       let completed = false;
       try {
-        const active = index === 0 ? selected : await scope.client.aiConfig.get({ slotId });
+        const { route } = index === 0 ? primary : checkedTextModel(variants[index], await scope.client.aiConfig.get({ slotId }));
         signal.throwIfAborted();
-        if (active.revision !== revision) throw new Error('The comparison model changed. Review the choice before generating again.');
-        const route = active.effectiveSelections.find(item => item.capabilityContract === 'text.generate');
-        if (route?.state !== 'ready') throw new Error('The selected code generation model is unavailable.');
         const resource = route.resource;
         if (resource) journal?.describe(name, resource.oneofKind === 'cloud' ? resource.cloud.connector.provider : resource.oneofKind);
         const model = createNimiLocalAppTextModel(scope.client.ai, {

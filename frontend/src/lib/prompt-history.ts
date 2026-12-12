@@ -1,15 +1,18 @@
 import {
   Commit,
   AiCreateCommit,
+  Variant,
   VariantHistoryMessage,
 } from "../components/commits/types";
 import {
   CodeGenerationParams,
+  GenerationModel,
   PromptAsset,
   PromptAssetType,
   PromptContent,
   PromptHistoryMessage,
 } from "../types";
+import { sameGenerationModel } from "./generation-model";
 
 export type GenerationRequest = CodeGenerationParams & {
   variantHistory: VariantHistoryMessage[];
@@ -113,9 +116,24 @@ export function buildAssistantHistoryMessage(
   };
 }
 
+export function initialVariants(models: GenerationModel[], history: VariantHistoryMessage[]): Variant[] {
+  return models.map(({ name, ...selection }) => ({
+    code: "", model: name, selection, history: cloneVariantHistory(history),
+  }));
+}
+
+export function retryTarget(commit: Commit, models: readonly GenerationModel[]) {
+  const { selection } = commit.variants[commit.selectedVariantIndex];
+  if (!selection) return { error: "This version has no saved model settings." };
+  const model = models.find(item => item.slotId === selection.slotId);
+  if (!model) return { error: "The original model is unavailable in Nimi." };
+  if (!sameGenerationModel(selection, model)) return { error: "The original model settings have changed." };
+  return { model };
+}
+
 export function buildCreateRetry(commit: AiCreateCommit, inputMode: GenerationRequest["inputMode"]): GenerationRequest {
   // A create version's first message holds the registered screenshot/recording IDs.
-  const first = commit.variants[0].history[0];
+  const first = commit.variants[commit.selectedVariantIndex].history[0];
   return {
     generationType: "create",
     inputMode,
@@ -151,12 +169,15 @@ export function buildUpdateGenerationRequest({
   ];
   const shouldBootstrapFromFileState =
     parentVariant.history.length === 0 && parentVariant.code.trim().length > 0;
+  const extractAssets = prompt.extractAssets ?? parentCommit.inputs?.extractAssets;
 
   return {
     generationType: "update",
     inputMode,
+    isAssetExtractionEnabled: extractAssets,
     prompt: {
       ...prompt,
+      extractAssets,
       images: [...prompt.images],
       videos: [...(prompt.videos ?? [])],
     },

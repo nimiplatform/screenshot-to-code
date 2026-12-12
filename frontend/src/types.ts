@@ -84,6 +84,8 @@ export interface CodeGenerationParams {
 export interface GenerationModel {
   readonly slotId: string;
   readonly revision: string;
+  readonly localLoadoutRef?: string;
+  readonly localLoadoutRevision?: string;
   readonly name: string;
 }
 

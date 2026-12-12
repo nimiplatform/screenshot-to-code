@@ -1,4 +1,6 @@
 import { useGenerationAccess } from '../../hooks/useGenerationAccess';
+import { useNimiShell } from "../../lib/nimi-shell-context";
+import type { retryTarget } from "../../lib/prompt-history";
 import { useAppStore } from "../../store/app-store";
 import { useProjectStore } from "../../store/project-store";
 import { AppState } from "../../types";
@@ -25,6 +27,8 @@ import DesignSystemSelector, {
 } from "../settings/DesignSystemSelector";
 
 interface SidebarProps {
+  retry?: ReturnType<typeof retryTarget>;
+  editModel?: string;
   doUpdate: (instruction: string) => void;
   regenerate: () => void;
   cancelCodeGeneration: () => void;
@@ -67,6 +71,8 @@ function getSelectedElementTag(commit: Commit | null): string | null {
 }
 
 function Sidebar({
+  retry,
+  editModel,
   doUpdate,
   regenerate,
   cancelCodeGeneration,
@@ -74,6 +80,7 @@ function Sidebar({
   designSystem,
 }: SidebarProps) {
   const canGenerate = useGenerationAccess();
+  const { openModelDrawer } = useNimiShell();
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const middlePaneRef = useRef<HTMLDivElement>(null);
   const [isErrorExpanded, setIsErrorExpanded] = useState(false);
@@ -421,13 +428,14 @@ function Sidebar({
                 {totalGenerationTime}
               </span>
             )}
+            {retry?.error && <span role="status" className="text-xs text-gray-600 dark:text-gray-300">{retry.error}</span>}
             <button
               onClick={regenerate}
-              disabled={!canGenerate}
-              className="regenerate-btn flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-gray-600 dark:text-gray-300 border border-gray-300 dark:border-gray-600 rounded-lg hover:bg-gray-100 dark:hover:bg-zinc-800 transition-colors"
+              disabled={!retry?.model}
+              className="regenerate-btn flex items-center gap-1.5 break-words px-3 py-1.5 text-xs font-medium text-gray-600 dark:text-gray-300 border border-gray-300 dark:border-gray-600 rounded-lg hover:bg-gray-100 dark:hover:bg-zinc-800 transition-colors disabled:opacity-50"
             >
               <LuRefreshCw className="w-3.5 h-3.5" />
-              Retry
+              {retry?.model ? `Retry with ${retry.model.name}` : "Retry"}
             </button>
           </div>
         )}
@@ -470,11 +478,7 @@ function Sidebar({
                   )}
                 </div>
               )}
-              <div>
-                {canRegenerate
-                  ? "Click Retry to run this version's request again."
-                  : "Switch to another option above to make updates."}
-              </div>
+              {retry?.model && <div>Click Retry to run this version's request again.</div>}
             </div>
           </div>
         )}
@@ -504,6 +508,11 @@ function Sidebar({
               </div>
             )}
 
+            {editModel && (
+              <button type="button" className="mb-2 break-words text-left text-xs underline" onClick={openModelDrawer}>
+                Edit with {editModel}
+              </button>
+            )}
             {/* Select and edit indicator */}
             {inSelectAndEditMode && (
               <div className="mb-2">
