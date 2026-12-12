@@ -131,153 +131,158 @@ export async function generateCode(
     signal.throwIfAborted();
 
     const resource = textSelection.resource;
-    const modelLabel = resource
-      ? resource.oneofKind === 'local'
-        ? resource.local.label
-        : resource.oneofKind === 'cloud'
-          ? resource.cloud.target.label
-          : resource.external.target.displayName
-      : (target?.label || activeSlotId);
-    const provider = resource
-      ? (resource.oneofKind === 'cloud' ? resource.cloud.connector.provider : resource.oneofKind)
-      : null;
-
-    ui.onVariantCount?.(1);
-    ui.onVariantModels?.([modelLabel]);
+    const label = resource?.oneofKind === 'local' ? resource.local.label
+      : resource?.oneofKind === 'cloud' ? resource.cloud.target.label || resource.cloud.target.target.modelId
+      : resource?.oneofKind === 'external' ? resource.external.target.displayName || resource.external.target.modelName : '';
+    const variants = [{ slotId: activeSlotId, revision: selected.revision, name: label || target?.label || activeSlotId }];
+    if (!target && p.generationType === 'create' && p.comparison) variants.push(p.comparison);
+    ui.onVariantCount?.(variants.length);
+    ui.onVariantModels?.(variants.map(item => item.name));
 
     const generationId = crypto.randomUUID();
     const journalStore = runRecords(scope);
-    const journal = p.recordRuns ? new RunJournal(generationId, 0, modelLabel, p.generatedCodeConfig, p.generationType) : null;
-    if (provider) journal?.describe(modelLabel, provider);
-
-    let output = '';
-    let error: string | null = null;
-    let completed = false;
-    try {
-      const expectedRevision = /^[1-9][0-9]*$/u.test(selected.revision) ? selected.revision : undefined;
-      const model = createNimiLocalAppTextModel(scope.client.ai, {
-        selection: {
-          slotId: activeSlotId,
-          ...(expectedRevision ? { expectedRevision } : {}),
-        },
-      });
-      const tools = new PrototypeTools(
-        scope,
-        signal,
-        {
-          ...p,
-          isImageGenerationEnabled: p.isImageGenerationEnabled && imageReady,
-          isAssetExtractionEnabled: p.isAssetExtractionEnabled !== false && locateReady,
-        },
-        uploads,
-        { image: 'image', locate: 'locate' },
-      );
-      const thread = [...messages];
-      for (let step = 0; step < 30; step++) {
+    const outcomes = await Promise.all(variants.map(async ({ slotId, revision, name }, index) => {
+      const journal = p.recordRuns ? new RunJournal(generationId, index, name, p.generatedCodeConfig, p.generationType) : null;
+      let output = '';
+      let error: string | null = null;
+      let completed = false;
+      try {
+        const active = index === 0 ? selected : await scope.client.aiConfig.get({ slotId });
         signal.throwIfAborted();
-        const modelStart = journal?.beginModel(step + 1, thread, tools.definitions);
-        const events = await model.streamText!({ messages: thread, tools: tools.definitions, signal });
-        const observed = async function* (): AsyncIterable<NimiRunEvent> {
-          for await (const event of events) {
+        if (active.revision !== revision) throw new Error('The comparison model changed. Review the choice before generating again.');
+        const route = active.effectiveSelections.find(item => item.capabilityContract === 'text.generate');
+        if (route?.state !== 'ready') throw new Error('The selected code generation model is unavailable.');
+        const resource = route.resource;
+        if (resource) journal?.describe(name, resource.oneofKind === 'cloud' ? resource.cloud.connector.provider : resource.oneofKind);
+        const expectedRevision = /^[1-9][0-9]*$/u.test(revision) ? revision : undefined;
+        const model = createNimiLocalAppTextModel(scope.client.ai, {
+          selection: {
+            slotId,
+            ...(expectedRevision ? { expectedRevision } : {}),
+            ...(resource?.oneofKind === 'local' && route.localLoadoutRevision ? {
+              expectedLocalLoadoutRef: resource.local.loadoutRef,
+              expectedLocalLoadoutRevision: route.localLoadoutRevision,
+            } : {}),
+          },
+        });
+        const tools = new PrototypeTools(
+          scope,
+          signal,
+          {
+            ...p,
+            isImageGenerationEnabled: p.isImageGenerationEnabled && imageReady,
+            isAssetExtractionEnabled: p.isAssetExtractionEnabled !== false && locateReady,
+          },
+          new Map(uploads),
+        );
+        const thread = [...messages];
+        for (let step = 0; step < 30; step++) {
+          signal.throwIfAborted();
+          const modelStart = journal?.beginModel(step + 1, thread, tools.definitions);
+          const events = await model.streamText!({ messages: thread, tools: tools.definitions, signal });
+          const observed = async function* (): AsyncIterable<NimiRunEvent> {
+            for await (const event of events) {
+              signal.throwIfAborted();
+              if (event.type === 'text-delta' || event.type === 'reasoning-summary-delta') {
+                journal?.append('stream_delta', { step: step + 1, kind: event.type, text: event.text });
+              }
+              if (event.type === 'text-delta') ui.onAssistant?.(event.text, index, `answer-${index}-${step}`);
+              if (event.type === 'reasoning-summary-delta') ui.onThinking?.(event.text, index, `summary-${index}-${step}`);
+              yield event;
+            }
+          };
+          const result = await collectNimiTextStream(observed());
+          signal.throwIfAborted();
+          journal?.endModel(step + 1, modelStart!, result.text, result.reasoningSummary ?? '', result.usage);
+          if (result.finishReason === 'stop') {
+            const html = tools.document || result.text.replace(/^\s*```(?:html)?\s*|\s*```\s*$/gi, '').trim();
+            if (!/<(?:!doctype\s+html|html|body|main|div|section)\b/i.test(html)) {
+              throw new Error('Generation ended without a usable HTML document.');
+            }
+            output = tools.resolveAssets(html);
+            ui.onSetCode?.(output, index);
+            ui.onVariantComplete?.(index);
+            completed = true;
+            break;
+          }
+          if (result.finishReason !== 'tool-calls' || !result.toolCalls?.length || !result.outputItems?.length) {
+            throw new Error(`Generation did not finish: ${result.finishReason}`);
+          }
+          const items: NimiTextTurnItem[] = result.outputItems.map((item) => ({ type: 'output', output: item }));
+          const attachments: NimiMessagePart[] = [];
+          for (const call of result.toolCalls) {
             signal.throwIfAborted();
-            if (event.type === 'text-delta' || event.type === 'reasoning-summary-delta') {
-              journal?.append('stream_delta', { step: step + 1, kind: event.type, text: event.text });
+            ui.onToolStart?.({ name: call.name, input: call.arguments }, index, call.id);
+            const toolStart = journal?.beginTool(step + 1, call.id, call.name, call.arguments);
+            let answer: string;
+            let display: unknown;
+            let jobError: ModelJobError | undefined;
+            let ok = true;
+            try {
+              const outcome = await tools.execute(call);
+              if (typeof outcome === 'string') {
+                answer = outcome;
+              } else {
+                answer = outcome.answer;
+                display = outcome.display;
+                if (outcome.attachments) attachments.push(...outcome.attachments);
+              }
+            } catch (e) {
+              ok = false;
+              answer = e instanceof Error ? e.message : String(e);
+              if (e instanceof ModelJobError) jobError = e;
             }
-            if (event.type === 'text-delta') ui.onAssistant?.(event.text, 0, `answer-0-${step}`);
-            if (event.type === 'reasoning-summary-delta') ui.onThinking?.(event.text, 0, `summary-0-${step}`);
-            yield event;
-          }
-        };
-        const result = await collectNimiTextStream(observed());
-        signal.throwIfAborted();
-        journal?.endModel(step + 1, modelStart!, result.text, result.reasoningSummary ?? '', result.usage);
-        if (result.finishReason === 'stop') {
-          const html = tools.document || result.text.replace(/^\s*```(?:html)?\s*|\s*```\s*$/gi, '').trim();
-          if (!/<(?:!doctype\s+html|html|body|main|div|section)\b/i.test(html)) {
-            throw new Error('Generation ended without a usable HTML document.');
-          }
-          output = tools.resolveAssets(html);
-          ui.onSetCode?.(output, 0);
-          ui.onVariantComplete?.(0);
-          completed = true;
-          break;
-        }
-        if (result.finishReason !== 'tool-calls' || !result.toolCalls?.length || !result.outputItems?.length) {
-          throw new Error(`Generation did not finish: ${result.finishReason}`);
-        }
-        const items: NimiTextTurnItem[] = result.outputItems.map((item) => ({ type: 'output', output: item }));
-        const attachments: NimiMessagePart[] = [];
-        for (const call of result.toolCalls) {
-          signal.throwIfAborted();
-          ui.onToolStart?.({ name: call.name, input: call.arguments }, 0, call.id);
-          const toolStart = journal?.beginTool(step + 1, call.id, call.name, call.arguments);
-          let answer: string;
-          let display: unknown;
-          let jobError: ModelJobError | undefined;
-          let ok = true;
-          try {
-            const outcome = await tools.execute(call);
-            if (typeof outcome === 'string') {
-              answer = outcome;
-            } else {
-              answer = outcome.answer;
-              display = outcome.display;
-              if (outcome.attachments) attachments.push(...outcome.attachments);
+            journal?.endTool(step + 1, call.id, call.name, toolStart!, ok, answer);
+            signal.throwIfAborted();
+            ui.onToolResult?.({ name: call.name, output: display ?? answer, ok }, index, call.id);
+            if (jobError) throw jobError;
+            if (ok && (call.name === 'create_file' || call.name === 'edit_file')) {
+              ui.onSetCode?.(tools.resolveAssets(tools.document), index);
             }
-          } catch (e) {
-            ok = false;
-            answer = e instanceof Error ? e.message : String(e);
-            if (e instanceof ModelJobError) jobError = e;
+            items.push({ type: 'tool-result', toolResult: { toolCallId: call.id, toolName: call.name, result: answer, isError: !ok } });
           }
-          journal?.endTool(step + 1, call.id, call.name, toolStart!, ok, answer);
-          signal.throwIfAborted();
-          ui.onToolResult?.({ name: call.name, output: display ?? answer, ok }, 0, call.id);
-          if (jobError) throw jobError;
-          if (ok && (call.name === 'create_file' || call.name === 'edit_file')) {
-            ui.onSetCode?.(tools.resolveAssets(tools.document), 0);
+          thread.push({ role: 'assistant', content: [], turnItems: items });
+          if (attachments.length) {
+            thread.push({
+              role: 'user',
+              content: [{ type: 'text', text: 'Visual results from the requested preview tool, in the order listed.' }, ...attachments],
+            });
           }
-          items.push({ type: 'tool-result', toolResult: { toolCallId: call.id, toolName: call.name, result: answer, isError: !ok } });
         }
-        thread.push({ role: 'assistant', content: [], turnItems: items });
-        if (attachments.length) {
-          thread.push({
-            role: 'user',
-            content: [{ type: 'text', text: 'Visual results from the requested preview tool, in the order listed.' }, ...attachments],
+        if (!completed) throw new Error('Generation reached the tool turn limit.');
+      } catch (e) {
+        error = e instanceof Error ? e.message : String(e);
+        const { reasonCode, traceId, actionHint, interruption } = extractNimiErrorFields(e instanceof ModelJobError ? e.failure : e);
+        if (journal && reasonCode) {
+          journal.append('model_failure', {
+            reasonCode,
+            ...(traceId ? { traceId } : {}),
+            ...(actionHint ? { actionHint } : {}),
+            ...(interruption ? { resubmitDisposition: interruption.resubmitDisposition } : {}),
           });
         }
-      }
-      if (!completed) throw new Error('Generation reached the tool turn limit.');
-    } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
-      const { reasonCode, traceId, actionHint, interruption } = extractNimiErrorFields(e instanceof ModelJobError ? e.failure : e);
-      if (journal && reasonCode) {
-        journal.append('model_failure', {
-          reasonCode,
-          ...(traceId ? { traceId } : {}),
-          ...(actionHint ? { actionHint } : {}),
-          ...(interruption ? { resubmitDisposition: interruption.resubmitDisposition } : {}),
-        });
-      }
-      const unknown = interruption?.resubmitDisposition === 'outcome-uncertain'
-        || reasonCode?.toLowerCase().replaceAll('_', '-') === 'ai-provider-timeout';
-      if (!signal.aborted) ui.onVariantError?.(0, error, unknown);
-    } finally {
-      if (journal && !scope.signal.aborted) {
-        const entry = journal.finish(signal.aborted ? 'cancelled' : error !== null ? 'failed' : 'completed', error, output);
-        entry.run.entry_point = target ? 'eval' : 'editor';
-        entry.run.slot_id = activeSlotId;
-        if (firstImageDigest) entry.run.input_image_sha256 = firstImageDigest;
-        try {
-          await journalStore.write(entry, null);
-          ui.onJournalSaved?.(entry.id);
-        } catch (e) {
-          if (!scope.signal.aborted) ui.onJournalError?.(e instanceof Error ? e.message : String(e));
+        const unknown = interruption?.resubmitDisposition === 'outcome-uncertain'
+          || reasonCode?.toLowerCase().replaceAll('_', '-') === 'ai-provider-timeout';
+        if (!signal.aborted) ui.onVariantError?.(index, error, unknown);
+      } finally {
+        if (journal && !scope.signal.aborted) {
+          const entry = journal.finish(signal.aborted ? 'cancelled' : error !== null ? 'failed' : 'completed', error, output);
+          entry.run.entry_point = target ? 'eval' : 'editor';
+          entry.run.slot_id = slotId;
+          if (firstImageDigest) entry.run.input_image_sha256 = firstImageDigest;
+          try {
+            await journalStore.write(entry, null);
+            ui.onJournalSaved?.(entry.id);
+          } catch (e) {
+            if (!scope.signal.aborted) ui.onJournalError?.(e instanceof Error ? e.message : String(e));
+          }
         }
       }
-    }
+      return completed;
+    }));
 
     signal.throwIfAborted();
-    if (completed) ui.onComplete?.();
+    if (outcomes.some(Boolean)) ui.onComplete?.();
     else ui.onCancel?.('request_failed', 'No variant completed. See the variant errors.');
   } catch (e) {
     if (scope.signal.aborted) return;

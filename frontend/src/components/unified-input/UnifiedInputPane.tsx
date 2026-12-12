@@ -10,6 +10,7 @@ import ImportTab from "./tabs/ImportTab";
 import { DesignSystemSelectorProps } from "../settings/DesignSystemSelector";
 
 interface Props {
+  children?: React.ReactNode;
   doCreate: (
     images: string[],
     inputMode: "image" | "video",
@@ -28,6 +29,7 @@ interface Props {
 type InputTab = "upload" | "url" | "text" | "import";
 
 function UnifiedInputPane({
+  children,
   doCreate,
   doCreateFromText,
   importFromCode,
@@ -62,7 +64,7 @@ function UnifiedInputPane({
   };
 
   return (
-    <div className="w-full max-w-4xl mx-auto px-4">
+    <div className="w-full max-w-4xl mx-auto px-4 py-8">
       <Tabs
         value={activeTab}
         onValueChange={(value) => setActiveTab(value as InputTab)}
@@ -103,6 +105,7 @@ function UnifiedInputPane({
           </TabsTrigger>
         </TabsList>
 
+        {activeTab !== "import" && children}
         <TabsContent value="upload" className="mt-0">
           <UploadTab
             doCreate={doCreate}

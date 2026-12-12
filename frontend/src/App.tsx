@@ -34,7 +34,7 @@ import IconStrip from "./components/sidebar/IconStrip";
 import { SavedProjects } from './components/SavedProjects';
 import HistoryDisplay from "./components/history/HistoryDisplay";
 import PreviewPane from "./components/preview/PreviewPane";
-import StartPane from "./components/start-pane/StartPane";
+import UnifiedInputPane from "./components/unified-input/UnifiedInputPane";
 import { editorText } from './lib/editor-language';
 import { GenerationAccess } from './hooks/useGenerationAccess';
 import SettingsTab from "./components/settings/SettingsTab";
@@ -85,7 +85,7 @@ function App({ scope }: { scope: NimiAppScope | null }) {
     setSelectedElement,
   } = useAppStore();
 
-  const { slots, openModelDrawer } = useNimiShell();
+  const { models, openModelDrawer } = useNimiShell();
   const { settings, setSettings, appTheme, setAppTheme } = useEditorPreferences(scope);
 
   const generation = useRef<AbortController | null>(null);
@@ -104,32 +104,15 @@ function App({ scope }: { scope: NimiAppScope | null }) {
 
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
-  const [modelNotice, setModelNotice] = useState('');
-  const [canGenerate, setCanGenerate] = useState(false);
-  useEffect(() => {
-    setCanGenerate(false);
-    setModelNotice('');
-    if (!scope || isSettingsOpen) return;
-    let current = true;
-    async function readReadiness(connected: NimiAppScope) {
-      const snapshot = await connected.client.aiConfig.get({ slotId: 'main' });
-      if (!current || connected.signal.aborted) return;
-      const selection = snapshot.effectiveSelections.find(item => item.capabilityContract === 'text.generate');
-      if (selection?.state === 'ready') {
-        setCanGenerate(true);
-        return;
-      }
-      const configured = Boolean(selection && selection.state !== 'missing');
-      setModelNotice(configured
-        ? editorText('Your text model is configured but not ready. Check its settings.', '当前文本模型尚未就绪，请检查模型配置。')
-        : editorText('Choose a text model with image input and tools to generate pages from screenshots.', '选择支持图片和工具调用的文本模型，即可从截图生成页面。'));
-    }
-    void readReadiness(scope).catch(error => {
-      if (current && !scope.signal.aborted) setModelNotice(error instanceof Error ? error.message : String(error));
-    });
-    return () => { current = false; };
-  }, [scope, isSettingsOpen, slots.main]);
-  const generationEnabled = Boolean(scope) && canGenerate && !isSettingsOpen;
+  const primary = models?.find(model => model.slotId === 'main');
+  const comparison = models?.find(model => model.slotId === 'compare');
+  const [compareRevision, setCompareRevision] = useState<string | null>(null);
+  const generationEnabled = Boolean(scope && primary && !isSettingsOpen);
+  const chooseModel = scope && models && !primary && (
+    <button type="button" className="my-3 text-sm underline" onClick={openModelDrawer}>
+      {editorText('Choose a model to generate code', '选择模型后即可生成代码')}
+    </button>
+  );
   const [mobilePane, setMobilePane] = useState<"preview" | "chat">("preview");
   const [isDesignSystemsModalOpen, setIsDesignSystemsModalOpen] =
     useState(false);
@@ -310,9 +293,12 @@ function App({ scope }: { scope: NimiAppScope | null }) {
       ...settings,
       ...requestParams,
       designSystem: selectedDesignSystem?.content ?? null,
+      ...(requestParams.generationType === 'create' && appState === AppState.INITIAL && comparison && compareRevision === comparison.revision
+        ? { comparison } : {}),
+
     };
 
-    // A single pending entry represents preflight until the configured variants are known.
+    setCompareRevision(null);
     const initialVariantCount = 1;
     const baseCommitObject = {
       variants: Array(initialVariantCount)
@@ -467,7 +453,6 @@ function App({ scope }: { scope: NimiAppScope | null }) {
         finishToolEvent(variantIndex, "error");
       },
       onVariantCount: (count) => {
-        console.log(`Backend is using ${count} variants`);
         resizeVariants(commit.hash, count);
       },
       onVariantModels: (models) => {
@@ -885,13 +870,7 @@ function App({ scope }: { scope: NimiAppScope | null }) {
               : "lg:pl-16"
         } ${isCodingOrReady && !isSettingsOpen && mobilePane === "chat" ? "hidden lg:flex" : ""}`}
       >
-        <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-b border-gray-200 bg-white/95 px-4 py-2 dark:border-zinc-800 dark:bg-zinc-950/95">
-          <nimi-model-pill slot-id="main" />
-          <nimi-status-pill variant="compact" align="end" />
-        </div>
-        {scope && modelNotice && !isSettingsOpen && <aside className="mx-auto mt-3 flex w-full max-w-3xl flex-wrap items-center gap-2 px-4 text-sm" role="status">
-          <span>{modelNotice}</span><button className="font-medium underline" onClick={()=>openModelDrawer('main')}>{editorText("Choose model", "选择模型")}</button>
-        </aside>}
+        {!isSettingsOpen && isCodingOrReady && chooseModel}
         {isSettingsOpen && (
           <SettingsTab
             settings={settings}
@@ -902,7 +881,7 @@ function App({ scope }: { scope: NimiAppScope | null }) {
         )}
           <div className={isSettingsOpen ? "hidden" : "contents"}>
             {appState === AppState.INITIAL && (
-              <StartPane
+              <UnifiedInputPane
                 doCreate={doCreate}
                 doCreateFromText={doCreateFromText}
                 importFromCode={importFromCode}
@@ -911,7 +890,20 @@ function App({ scope }: { scope: NimiAppScope | null }) {
                 designSystems={designSystems}
                 onAddNewDesignSystem={handleAddNewDesignSystem}
                 onManageDesignSystems={() => openDesignSystemsManager()}
-              />
+              >
+                {chooseModel}
+                {comparison && generationEnabled && (
+                  <label className="mb-3 flex items-start gap-2 text-sm">
+                    <input type="checkbox" className="mt-1"
+                      checked={compareRevision === comparison.revision}
+                      onChange={event => setCompareRevision(event.target.checked ? comparison.revision : null)} />
+                    <span>
+                      {editorText('Also generate with ', '同时使用 ')}{comparison.name}
+                      {editorText(' for this draft. Both models receive the input and may charge for use.', ' 生成这一稿。两种模型都会收到输入，可能分别计费。')}
+                    </span>
+                  </label>
+                )}
+              </UnifiedInputPane>
             )}
 
             {isCodingOrReady && (

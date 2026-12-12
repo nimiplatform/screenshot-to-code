@@ -16,7 +16,7 @@ import EvalComparePage from './components/evals/EvalComparePage';
 
 export function ConnectedEditorRoutes() {
   const { scope, viewKey } = useNimiShell();
-  return <EditorRoutes key={viewKey ?? 'disconnected'} scope={scope} />;
+  return viewKey ? <EditorRoutes key={viewKey} scope={scope} /> : null;
 }
 
 export default function EditorRoutes({ scope }: { scope: NimiAppScope | null }) {

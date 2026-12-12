@@ -22,6 +22,11 @@ ai_slots:
     label: Code Generation
     description: Multimodal text and tool-calling model for generating and editing HTML prototypes.
     required: true
+  - slot_id: compare
+    capability_contract: text.generate
+    label: Comparison model
+    description: A second code generation model for explicit side-by-side versions and batch evaluations.
+    required: false
   - slot_id: image
     capability_contract: image.generate
     label: Image Generation

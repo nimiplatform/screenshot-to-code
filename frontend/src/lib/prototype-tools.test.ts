@@ -87,3 +87,66 @@ test("imported HTML exposes numbered embedded images and preview width choices t
   expect(tools.resolveAssets(references[0])).toEqual(second);
   await expect(call("screenshot_preview", { viewport: "invalid" })).rejects.toThrow(/desktop, mobile or both/);
 });
+
+describe("optional editor comparisons", () => {
+  function setup(revision = "2") {
+    jest.clearAllMocks();
+    const uploads = jest.fn().mockResolvedValue({ artifactId: "image", mimeType: "image/png" });
+    const scope = {
+      signal: new AbortController().signal,
+      client: {
+        aiConfig: {
+          get: async ({ slotId }: { slotId: string }) => ({
+            revision: slotId === "compare" ? revision : "1",
+            effectiveSelections: [{ capabilityContract: "text.generate", state: "ready" }],
+          }),
+        },
+        ai: { artifacts: { uploadStream: uploads } },
+        storage: { assets: {} },
+      },
+    } as unknown as NimiAppScope;
+    (createNimiLocalAppTextModel as jest.Mock).mockImplementation((_ai, { selection }) => ({
+      streamText: async function* () { yield { type: "text-delta", text: selection.slotId }; },
+    }));
+    (collectNimiTextStream as jest.Mock).mockImplementation(async (events) => {
+      for await (const event of events) return { finishReason: "stop", text: "<main>" + event.text + "</main>" };
+      throw new Error("No output");
+    });
+    const ui = {
+      onVariantCount: jest.fn(), onSetCode: jest.fn(), onComplete: jest.fn(),
+      onVariantError: jest.fn(), onCancel: jest.fn(),
+    };
+    return { scope, uploads, ui };
+  }
+
+  const comparison = { slotId: "compare", revision: "2", name: "Comparison" };
+
+  test("one shared screenshot produces two independent versions when selected", async () => {
+    const { scope, uploads, ui } = setup();
+    await generateCode(scope, scope.signal, {
+      ...settings, comparison, inputMode: "image", prompt: { text: "", images: ["data:image/png;base64,AQ=="] },
+    }, ui);
+    expect(uploads).toHaveBeenCalledTimes(1);
+    expect(ui.onVariantCount).toHaveBeenCalledWith(2);
+    expect(ui.onSetCode).toHaveBeenCalledWith("<main>main</main>", 0);
+    expect(ui.onSetCode).toHaveBeenCalledWith("<main>compare</main>", 1);
+    expect(ui.onComplete).toHaveBeenCalledTimes(1);
+  });
+
+  test("an outdated comparison never runs and cannot discard the first result", async () => {
+    const { scope, ui } = setup("3");
+    await generateCode(scope, scope.signal, { ...settings, comparison }, ui);
+    expect(createNimiLocalAppTextModel).toHaveBeenCalledTimes(1);
+    expect(ui.onVariantError).toHaveBeenCalledWith(1, expect.stringMatching(/changed/), false);
+    expect(ui.onSetCode).toHaveBeenCalledWith("<main>main</main>", 0);
+    expect(ui.onComplete).toHaveBeenCalledTimes(1);
+    expect(ui.onCancel).not.toHaveBeenCalled();
+  });
+
+  test("an individual edit only sends a single request", async () => {
+    const { scope, ui } = setup();
+    await generateCode(scope, scope.signal, { ...settings, generationType: "update", comparison }, ui);
+    expect(createNimiLocalAppTextModel).toHaveBeenCalledTimes(1);
+    expect(ui.onVariantCount).toHaveBeenCalledWith(1);
+  });
+});

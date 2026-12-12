@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 function EvalNavigation() {
   return (
     <div className="flex justify-between items-center w-full py-3 px-4 bg-zinc-900 text-white">
-      <div className="flex items-center space-x-4">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <Link
           to="/evals"
           className="font-medium hover:text-blue-300 transition-colors"
@@ -64,7 +64,6 @@ function EvalNavigation() {
       </div>
       
       <div className="flex items-center gap-3">
-        <nimi-status-pill variant="compact" align="end" />
         <Link
           to="/"
           className="text-sm text-gray-300 hover:text-white transition-colors"

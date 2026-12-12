@@ -1,119 +1,71 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import {
-  getNimiShell,
-  waitForNimiShell,
-  type NimiAppScope,
-  type NimiAppSessionSnapshot,
-  type NimiShellElement,
-  type NimiShellSlotState,
-} from '@nimiplatform/app-shell';
-import {
-  EMPTY_SLOTS,
-  NimiShellContext,
-  type AiSlotId,
-  type SlotStatesMap,
-} from './nimi-shell-context';
+import { useEffect, useState, type ReactNode } from 'react';
+import { getNimiShell, waitForNimiShell, type NimiShellElement } from '@nimiplatform/app-shell';
+import type { EvalModelSlot } from './run-evaluation';
+import { NimiShellContext } from './nimi-shell-context';
 
-function readSlots(shell: NimiShellElement): SlotStatesMap {
-  return {
-    main: shell.getSlotState('main'),
-    image: shell.getSlotState('image'),
-    locate: shell.getSlotState('locate'),
-  };
-}
-
-function readViewKey(snapshot: NimiAppSessionSnapshot | null): string | null {
-  if (!snapshot) return null;
-  if (snapshot.webView?.viewKey) return snapshot.webView.viewKey;
-  if (snapshot.runtime.status === 'connected') return snapshot.runtime.scope.viewKey;
-  return null;
+function editorState(shell: NimiShellElement | null) {
+  const snapshot = shell?.snapshot;
+  if (!snapshot || snapshot.identity.status !== 'signed-in' || snapshot.pendingRevocation) {
+    return { scope: null, viewKey: null };
+  }
+  const scope = snapshot.runtime.status === 'connected' ? snapshot.runtime.scope : null;
+  return { scope, viewKey: snapshot.webView?.viewKey ?? scope?.viewKey ?? null };
 }
 
 export function NimiShellProvider({ children }: { children: ReactNode }) {
-  const [shell, setShell] = useState<NimiShellElement | null>(() => {
-    const existing = getNimiShell();
-    return existing?.ready ? existing : null;
-  });
-  const [scope, setScope] = useState<NimiAppScope | null>(() => shell?.scope ?? null);
-  const [snapshot, setSnapshot] = useState<NimiAppSessionSnapshot | null>(() => shell?.snapshot ?? null);
-  const [viewKey, setViewKey] = useState<string | null>(() => readViewKey(shell?.snapshot ?? null));
-  const [slots, setSlots] = useState<SlotStatesMap>(() => (shell ? readSlots(shell) : EMPTY_SLOTS));
+  const [shell, setShell] = useState<NimiShellElement | null>(() => getNimiShell());
+  const [{ scope, viewKey }, setState] = useState(() => editorState(shell));
+  const [models, setModels] = useState<EvalModelSlot[] | null>(null);
 
   useEffect(() => {
-    let active = true;
     const controller = new AbortController();
-    let attached: NimiShellElement | null = null;
-
-    const syncAll = (el: NimiShellElement) => {
-      setShell(el);
-      setScope(el.scope);
-      setSnapshot(el.snapshot);
-      setViewKey(readViewKey(el.snapshot));
-      setSlots(readSlots(el));
-    };
-
-    const onReady = () => {
-      if (active && attached) syncAll(attached);
-    };
-    const onScopeChange = (event: CustomEvent<{ readonly scope: NimiAppScope | null; readonly viewKey: string | null }>) => {
-      if (!active || !attached) return;
-      setScope(event.detail.scope);
-      setViewKey(event.detail.viewKey ?? readViewKey(attached.snapshot));
-      setSnapshot(attached.snapshot);
-      setSlots(readSlots(attached));
-    };
-    const onStateChange = (event: CustomEvent<{ readonly snapshot: NimiAppSessionSnapshot }>) => {
-      if (!active || !attached) return;
-      setSnapshot(event.detail.snapshot);
-      setScope(attached.scope);
-      setViewKey(readViewKey(event.detail.snapshot));
-    };
-    const onSlotChange = (event: CustomEvent<{ readonly slotId: string; readonly slot: NimiShellSlotState }>) => {
-      if (!active || !attached) return;
-      const { slotId, slot } = event.detail;
-      if (slotId === 'main' || slotId === 'image' || slotId === 'locate') {
-        setSlots((prev) => ({ ...prev, [slotId]: slot }));
-      } else {
-        setSlots(readSlots(attached));
-      }
-    };
-
-    void waitForNimiShell({ signal: controller.signal })
-      .then((el) => {
-        if (!active) return;
-        attached = el;
-        syncAll(el);
-        el.addEventListener('nimi:ready', onReady);
-        el.addEventListener('nimi:scope-change', onScopeChange);
-        el.addEventListener('nimi:state-change', onStateChange);
-        el.addEventListener('nimi:slot-change', onSlotChange);
-      })
-      .catch(() => {
-        // Ignore abort or timeout when shell is not mounted (e.g. unit test environment).
-      });
-
-    return () => {
-      active = false;
-      controller.abort();
-      if (attached) {
-        attached.removeEventListener('nimi:ready', onReady);
-        attached.removeEventListener('nimi:scope-change', onScopeChange);
-        attached.removeEventListener('nimi:state-change', onStateChange);
-        attached.removeEventListener('nimi:slot-change', onSlotChange);
-      }
-    };
+    const { signal } = controller;
+    void waitForNimiShell({ signal }).then((host) => {
+      if (signal.aborted) return;
+      setShell(host);
+      const sync = () => setState(editorState(host));
+      host.addEventListener('nimi:state-change', sync, { signal });
+      host.addEventListener('nimi:scope-change', sync, { signal });
+      host.addEventListener('nimi:revoked', sync, { signal });
+      sync();
+    }, () => {});
+    return () => controller.abort();
   }, []);
 
-  const openModelDrawer = useCallback(
-    (slotId?: AiSlotId) => {
-      const target = shell ?? getNimiShell();
-      target?.openModelDrawer(slotId);
-    },
-    [shell],
-  );
+  useEffect(() => {
+    setModels(null);
+    if (!scope || !shell) return;
+    const slots = shell.bootstrap.aiSlots?.filter(slot => slot.capabilityContract === 'text.generate') ?? [];
+    let revision = 0;
+    const refresh = async () => {
+      const turn = ++revision;
+      const choices = await Promise.allSettled(slots.map(async ({ slotId, label }) => {
+        const snapshot = await scope.client.aiConfig.get({ slotId });
+        const text = snapshot.effectiveSelections.find(item => item.capabilityContract === 'text.generate');
+        if (text?.state !== 'ready') return null;
+        const resource = text.resource;
+        const name = resource?.oneofKind === 'local' ? resource.local.label
+          : resource?.oneofKind === 'cloud' ? resource.cloud.target.label || resource.cloud.target.target.modelId
+          : resource?.oneofKind === 'external' ? resource.external.target.displayName || resource.external.target.modelName : '';
+        return { slotId, revision: snapshot.revision, name: name || label || slotId };
+      }));
+      if (revision === turn && !scope.signal.aborted) {
+        setModels(choices.flatMap(result => result.status === 'fulfilled' && result.value ? [result.value] : []));
+      }
+    };
+    void refresh();
+    const changed = (event: CustomEvent<{ slotId: string }>) => {
+      if (slots.some(slot => slot.slotId === event.detail.slotId)) void refresh();
+    };
+    shell.addEventListener('nimi:slot-change', changed);
+    return () => {
+      revision++;
+      shell.removeEventListener('nimi:slot-change', changed);
+    };
+  }, [scope, shell]);
 
   return (
-    <NimiShellContext.Provider value={{ shell, scope, viewKey, snapshot, slots, openModelDrawer }}>
+    <NimiShellContext.Provider value={{ scope, viewKey, models, openModelDrawer: () => shell?.openModelDrawer('main') }}>
       {children}
     </NimiShellContext.Provider>
   );

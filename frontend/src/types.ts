@@ -84,4 +84,5 @@ export interface CodeGenerationParams {
 export type FullGenerationSettings = CodeGenerationParams &
   Settings & {
     designSystem?: string | null;
+    comparison?: { slotId: string; revision: string; name: string };
   };

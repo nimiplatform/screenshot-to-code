@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import type { NimiAppScope } from "@nimiplatform/app-shell";
-import { planEvalTasks, runEvalTask, type EvalModelSlot, type EvalTask } from "../../lib/run-evaluation";
+import { planEvalTasks, runEvalTask, type EvalTask } from "../../lib/run-evaluation";
 import { Stack, STACK_DESCRIPTIONS } from "../../lib/stacks";
 import { evaluationData, importEvalInputs, type EvalInput, type EvalSet, type EvalSession } from "../../lib/evaluations";
 import { useNimiShell } from "../../lib/nimi-shell-context";
@@ -13,27 +13,13 @@ const field = "rounded border border-zinc-600 bg-zinc-900 px-2 py-1";
 type FailedTask = EvalTask & { error: string };
 function problem(error: unknown) { return error instanceof Error ? error.message : String(error); }
 
-function describeTextSlot(slotId: string, effectiveSelections: readonly { readonly capabilityContract: string; readonly state: string; readonly resource: { readonly oneofKind: 'local'; readonly local: { readonly label: string } } | { readonly oneofKind: 'cloud'; readonly cloud: { readonly target: { readonly label: string } } } | { readonly oneofKind: 'external'; readonly external: { readonly target: { readonly displayName: string } } } | null }[]): string | null {
-  const selection = effectiveSelections.find((item) => item.capabilityContract === "text.generate");
-  if (!selection || selection.state === "missing") return null;
-  const resource = selection.resource;
-  if (!resource) return slotId;
-  const modelLabel = resource.oneofKind === "local"
-    ? resource.local.label
-    : resource.oneofKind === "cloud"
-      ? resource.cloud.target.label
-      : resource.external.target.displayName;
-  return `${slotId} · ${modelLabel}`;
-}
-
 export default function RunEvalsPage({ scope }: { scope: NimiAppScope | null }) {
-  const { slots } = useNimiShell();
+  const { models, openModelDrawer } = useNimiShell();
   const data = useMemo(() => scope && evaluationData(scope), [scope]);
   const [sets, setSets] = useState<EvalSet[]>([]);
   const [setId, chooseSet] = useState("");
   const [rows, setRows] = useState<EvalInput[]>([]);
   const [selectedFiles, selectFiles] = useState<string[]>([]);
-  const [configs, setConfigs] = useState<EvalModelSlot[]>([]);
   const [selectedSlots, selectSlots] = useState<string[]>([]);
   const [activeSession, setActiveSession] = useState<EvalSession | null>(null);
   const [stack, setStack] = useState(Stack.HTML_TAILWIND);
@@ -48,7 +34,6 @@ export default function RunEvalsPage({ scope }: { scope: NimiAppScope | null }) 
   const [status, setStatus] = useState("");
   const [failures, setFailures] = useState<FailedTask[]>([]);
   const [error, setError] = useState("");
-  const [tick, reload] = useState(0);
   const controller = useRef<AbortController | null>(null);
   const selectedSet = sets.find((s) => s.id === setId);
   const mismatched = activeSession && activeSession.setId !== setId;
@@ -59,49 +44,28 @@ export default function RunEvalsPage({ scope }: { scope: NimiAppScope | null }) 
     Promise.all([
       data.sets.list(),
       data.listSessions(),
-      scope.client.aiConfig.get({ slotId: "main", includeRecords: true }),
     ])
-      .then(async ([loaded, sessions, snapshot]) => {
+      .then(([loaded, sessions]) => {
         if (!live || scope.signal.aborted) return;
         const active = sessions.find((s) => s.is_active) ?? null;
         setSets(loaded);
         setActiveSession(active);
         chooseSet((prev) => (loaded.some((s) => s.id === prev) ? prev : active?.setId ?? loaded[0]?.id ?? ""));
 
-        const seenSlotIds = new Set<string>();
-        const candidates: { slotId: string; revision: string }[] = [];
-        for (const rec of [snapshot.record, ...(snapshot.records ?? [])]) {
-          if (rec && !seenSlotIds.has(rec.slotId)) {
-            seenSlotIds.add(rec.slotId);
-            candidates.push({ slotId: rec.slotId, revision: rec.revision });
-          }
-        }
-        if (!seenSlotIds.has("main")) {
-          candidates.unshift({ slotId: "main", revision: snapshot.revision });
-        }
-
-        const resolved: EvalModelSlot[] = [];
-        for (const candidate of candidates) {
-          const slotSnapshot = candidate.slotId === "main"
-            ? snapshot
-            : await scope.client.aiConfig.get({ slotId: candidate.slotId });
-          if (!live || scope.signal.aborted) return;
-          const label = describeTextSlot(candidate.slotId, slotSnapshot.effectiveSelections);
-          if (label) {
-            resolved.push({ slotId: candidate.slotId, revision: slotSnapshot.revision, name: label });
-          }
-        }
-        setConfigs(resolved);
-        selectSlots((prev) =>
-          prev.length ? prev.filter((id) => resolved.some((r) => r.slotId === id)) : resolved.slice(0, 1).map((r) => r.slotId),
-        );
         setError("");
       })
       .catch((err) => {
         if (live) setError(problem(err));
       });
     return () => { live = false; };
-  }, [scope, data, tick, slots.main]);
+  }, [scope, data]);
+
+  useEffect(() => {
+    if (!models) return;
+    selectSlots(previous => previous.length
+      ? previous.filter(id => models.some(item => item.slotId === id))
+      : models.slice(0, 1).map(item => item.slotId));
+  }, [models]);
 
   useEffect(() => {
     let live = true;
@@ -193,7 +157,7 @@ export default function RunEvalsPage({ scope }: { scope: NimiAppScope | null }) 
       const history = diff && !retry ? await data.results.list() : [];
       const tasks: EvalTask[] =
         retry ??
-        configs
+        (models ?? [])
           .filter((c) => selectedSlots.includes(c.slotId))
           .flatMap((config) => rows.filter((r) => selectedFiles.includes(r.filename)).map((input) => ({ config, input })));
       const plan = planEvalTasks(tasks, session.session_id, stack, history);
@@ -236,7 +200,7 @@ export default function RunEvalsPage({ scope }: { scope: NimiAppScope | null }) 
       controller.current = null;
       setRunning(false);
     }
-  }, [scope, data, selectedSet, diff, configs, selectedSlots, rows, selectedFiles, stack, record, imageTools]);
+  }, [scope, data, selectedSet, diff, models, selectedSlots, rows, selectedFiles, stack, record, imageTools]);
 
   const canRun = scope && selectedSet && !mismatched && selectedFiles.length && selectedSlots.length && !busy;
   return (
@@ -337,13 +301,10 @@ export default function RunEvalsPage({ scope }: { scope: NimiAppScope | null }) 
         </fieldset>
         <fieldset className={panel} disabled={!scope || running || busy}>
           <legend>Models and output</legend>
-          <div className="flex flex-wrap items-center gap-3">
-            <strong>Model slots</strong>
-            <nimi-model-pill slot-id="main" />
-            <button onClick={() => reload((t) => t + 1)}>Refresh</button>
-          </div>
-          {!configs.length && <p>Choose a text model in the model pill above or in editor Settings.</p>}
-          {configs.map((c) => (
+          {models?.length === 0 && (
+            <button type="button" className="underline" onClick={openModelDrawer}>Choose a code generation model</button>
+          )}
+          {models?.map((c) => (
             <label className="block" key={c.slotId}>
               <input
                 type="checkbox"
@@ -375,7 +336,7 @@ export default function RunEvalsPage({ scope }: { scope: NimiAppScope | null }) 
             </select>
           </label>
           <label className="block">
-            <input type="checkbox" checked={diff} onChange={(e) => setDiff(e.target.checked)} /> Run only new inputs for this session, stack and slot revision
+            <input type="checkbox" checked={diff} onChange={(e) => setDiff(e.target.checked)} /> Skip inputs already run with this model configuration and output format
           </label>
           {!diff && (
             <p className="text-amber-300">
