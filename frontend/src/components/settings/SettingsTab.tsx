@@ -4,6 +4,7 @@ import { editorText as t } from '../../lib/editor-language';
 import { useNimiShell } from '../../lib/nimi-shell-context';
 import { AppTheme, EditorTheme, type Settings } from '../../types';
 import { Switch } from '../ui/switch';
+import ModelSettingsButton from '../ModelSettingsButton';
 
 interface Props {
   settings: Settings;
@@ -35,6 +36,7 @@ export default function SettingsTab({ settings, setSettings, appTheme, setAppThe
         <label className="flex items-center gap-3">{t('Generate images', '允许生成图片')}
           <Switch disabled={!connected} checked={settings.isImageGenerationEnabled} onCheckedChange={enabled => setSettings(s => ({ ...s, isImageGenerationEnabled: enabled }))} />
         </label>
+        <ModelSettingsButton slotId="image">{t('Choose an image model', '选择图片生成模型')}</ModelSettingsButton>
       </section>
       <section className="space-y-2">
         <h2 className="font-semibold">{t('Generation history', '生成记录')}</h2>

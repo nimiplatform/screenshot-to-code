@@ -5,6 +5,7 @@ import { sameGenerationModel } from "./lib/generation-model";
 import { NEW_DESIGN_SYSTEM_CONTENT } from "./lib/design-systems";
 import type { NimiAppScope } from '@nimiplatform/app-shell';
 import { useNimiShell } from './lib/nimi-shell-context';
+import ModelSettingsButton from './components/ModelSettingsButton';
 import { useEditorPreferences } from './hooks/useEditorPreferences';
 
 import toast from "react-hot-toast";
@@ -86,7 +87,7 @@ function App({ scope }: { scope: NimiAppScope | null }) {
     setSelectedElement,
   } = useAppStore();
 
-  const { models, openModelDrawer } = useNimiShell();
+  const { models, shell } = useNimiShell();
   const { settings, setSettings, appTheme, setAppTheme } = useEditorPreferences(scope);
 
   const generation = useRef<AbortController | null>(null);
@@ -114,9 +115,9 @@ function App({ scope }: { scope: NimiAppScope | null }) {
   const retry = scope && models && current ? retryTarget(current, models) : undefined;
   const generationEnabled = Boolean(scope && primary && !isSettingsOpen && appState !== AppState.CODING);
   const chooseModel = scope && models && !primary && (
-    <button type="button" className="my-3 text-sm underline" onClick={openModelDrawer}>
+    <ModelSettingsButton slotId="main" className="my-3 text-sm underline">
       {editorText('Choose a model to generate code', '选择模型后即可生成代码')}
-    </button>
+    </ModelSettingsButton>
   );
   const [mobilePane, setMobilePane] = useState<"preview" | "chat">("preview");
   const [isDesignSystemsModalOpen, setIsDesignSystemsModalOpen] =
@@ -197,6 +198,7 @@ function App({ scope }: { scope: NimiAppScope | null }) {
         (appTheme === AppTheme.SYSTEM && mediaQuery.matches);
       document.documentElement.classList.toggle("dark", isDark);
       document.documentElement.dataset.theme = isDark ? "dark" : "light";
+      document.documentElement.dataset.nimiScheme = isDark ? "dark" : "light";
     };
 
     applyTheme();
@@ -237,6 +239,7 @@ function App({ scope }: { scope: NimiAppScope | null }) {
 
   function connectedForGeneration() {
     if (scope && !scope.signal.aborted) return generationEnabled;
+    shell?.openCenter({ section: 'account' });
     toast.error('Reconnect to your PC to generate. Your current draft has not been sent.');
     return false;
   }
@@ -256,8 +259,8 @@ function App({ scope }: { scope: NimiAppScope | null }) {
     model: GenerationModel | undefined,
     generationParentHash: string | null = head
   ) {
-    if (!scope || scope.signal.aborted) { toast.error('Connect to your PC before generating code.'); return; }
-    if (!model) { openModelDrawer(); return; }
+    if (!scope || scope.signal.aborted) { shell?.openCenter({ section: 'account' }); return; }
+    if (!model) { shell?.openCenter({ section: 'models', slotId: 'main' }); return; }
     if (generation.current && !generation.current.signal.aborted) return;
     const controller = new AbortController();
     generation.current = controller;
@@ -870,6 +873,11 @@ function App({ scope }: { scope: NimiAppScope | null }) {
                 onManageDesignSystems={() => openDesignSystemsManager()}
               >
                 {chooseModel}
+                {generationEnabled && !comparison && (
+                  <ModelSettingsButton slotId="compare" className="mb-2 text-sm underline">
+                    {editorText('Choose a comparison model', '选择对比模型')}
+                  </ModelSettingsButton>
+                )}
                 {comparison && generationEnabled && (
                   <label className="mb-3 flex items-start gap-2 text-sm">
                     <input type="checkbox" className="mt-1"

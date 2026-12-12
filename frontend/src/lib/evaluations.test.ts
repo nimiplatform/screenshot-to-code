@@ -1,7 +1,7 @@
 import type { NimiAppScope } from "@nimiplatform/app-shell";
 import { generateCode } from "../generateCode";
 import { commonOutputs, importEvalInputs, outputGroupKey, type EvalInput, type EvalResult } from "./evaluations";
-import { planEvalTasks, runEvalTask } from "./run-evaluation";
+import { planEvalTasks, runEvalTask, selectedEvalTasks } from "./run-evaluation";
 import type { GenerationModel } from "../types";
 import { Stack } from "./stacks";
 
@@ -55,6 +55,17 @@ const base: EvalResult = {
 };
 
 beforeEach(() => generate.mockReset());
+
+test("requires a ready selected slot and input before starting an evaluation", () => {
+  const comparison = { ...config, slotId: "compare" };
+  const files = [input.filename];
+  expect(selectedEvalTasks(null, ["main"], [input], files)).toEqual([]);
+  expect(selectedEvalTasks([comparison], ["main"], [input], files)).toEqual([]);
+  expect(selectedEvalTasks([config], ["main"], [input], ["removed"])).toEqual([]);
+  expect(selectedEvalTasks([comparison], ["compare"], [input], files)).toEqual([
+    { input, config: comparison },
+  ]);
+});
 
 test("imports upstream text briefs, retaining instructions and the distinct test rubric", async () => {
   const file = new File(

@@ -1,5 +1,5 @@
 import { useGenerationAccess } from '../../hooks/useGenerationAccess';
-import { useNimiShell } from "../../lib/nimi-shell-context";
+import ModelSettingsButton from "../ModelSettingsButton";
 import type { retryTarget } from "../../lib/prompt-history";
 import { useAppStore } from "../../store/app-store";
 import { useProjectStore } from "../../store/project-store";
@@ -80,7 +80,6 @@ function Sidebar({
   designSystem,
 }: SidebarProps) {
   const canGenerate = useGenerationAccess();
-  const { openModelDrawer } = useNimiShell();
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const middlePaneRef = useRef<HTMLDivElement>(null);
   const [isErrorExpanded, setIsErrorExpanded] = useState(false);
@@ -502,9 +501,9 @@ function Sidebar({
             )}
 
             {editModel && (
-              <button type="button" className="mb-2 break-words text-left text-xs underline" onClick={openModelDrawer}>
+              <ModelSettingsButton slotId="main" className="mb-2 break-words text-left text-xs underline">
                 Edit with {editModel}
-              </button>
+              </ModelSettingsButton>
             )}
             {/* Select and edit indicator */}
             {inSelectAndEditMode && (

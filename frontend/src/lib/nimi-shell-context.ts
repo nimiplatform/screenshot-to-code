@@ -1,12 +1,12 @@
 import { createContext, useContext } from 'react';
-import type { NimiAppScope } from '@nimiplatform/app-shell';
+import type { NimiAppScope, NimiShellElement } from '@nimiplatform/app-shell';
 import type { GenerationModel } from '../types';
 
 export interface NimiShellContextValue {
   readonly scope: NimiAppScope | null;
   readonly viewKey: string | null;
   readonly models: readonly GenerationModel[] | null;
-  readonly openModelDrawer: () => void;
+  readonly shell: Pick<NimiShellElement, 'openCenter'> | null;
 }
 
 export const NimiShellContext = createContext<NimiShellContextValue | null>(null);

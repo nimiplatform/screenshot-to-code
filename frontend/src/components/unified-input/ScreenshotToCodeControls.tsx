@@ -12,6 +12,7 @@ import { Button } from "../ui/button";
 import OutputSettingsSection from "../settings/OutputSettingsSection";
 import { DesignSystemSelectorProps } from "../settings/DesignSystemSelector";
 import { Stack } from "../../lib/stacks";
+import ModelSettingsButton from "../ModelSettingsButton";
 
 interface Props {
   textPrompt: string;
@@ -166,6 +167,11 @@ export default function ScreenshotToCodeControls({
               enabled={isAssetExtractionEnabled}
               onChange={onAssetExtractionChange}
             />
+            {isAssetExtractionEnabled && (
+              <ModelSettingsButton slotId="locate" className="mb-3 ml-14 text-sm underline">
+                {editorText("Choose a model to locate assets", "选择素材定位模型")}
+              </ModelSettingsButton>
+            )}
           </div>
         )}
 

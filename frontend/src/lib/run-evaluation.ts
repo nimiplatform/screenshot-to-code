@@ -11,6 +11,20 @@ export interface EvalTask {
 
 type ResultStore = Pick<ReturnType<typeof evaluationData>["results"], "write">;
 
+export function selectedEvalTasks(
+  models: readonly GenerationModel[] | null,
+  slots: readonly string[],
+  inputs: readonly EvalInput[],
+  filenames: readonly string[],
+): EvalTask[] {
+  if (!models?.length || !slots.length || !filenames.length) return [];
+  const files = new Set(filenames);
+  const selected = inputs.filter((input) => files.has(input.filename));
+  return models
+    .filter((config) => slots.includes(config.slotId))
+    .flatMap((config) => selected.map((input) => ({ config, input })));
+}
+
 export function planEvalTasks(tasks: EvalTask[], sessionId: string, stack: Stack, history: EvalResult[]) {
   const pending: EvalTask[] = [];
   let completed = 0;

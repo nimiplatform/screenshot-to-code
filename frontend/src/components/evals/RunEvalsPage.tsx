@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import type { NimiAppScope } from "@nimiplatform/app-shell";
-import { planEvalTasks, runEvalTask, type EvalTask } from "../../lib/run-evaluation";
+import { planEvalTasks, runEvalTask, selectedEvalTasks, type EvalTask } from "../../lib/run-evaluation";
 import { Stack, STACK_DESCRIPTIONS } from "../../lib/stacks";
 import { evaluationData, importEvalInputs, type EvalInput, type EvalSet, type EvalSession } from "../../lib/evaluations";
 import { useNimiShell } from "../../lib/nimi-shell-context";
 import EvalNavigation from "./EvalNavigation";
+import ModelSettingsButton from "../ModelSettingsButton";
 import { Button } from "../ui/button";
 
 const panel = "space-y-3 rounded-xl border border-zinc-700 p-4";
@@ -14,13 +15,13 @@ type FailedTask = EvalTask & { error: string };
 function problem(error: unknown) { return error instanceof Error ? error.message : String(error); }
 
 export default function RunEvalsPage({ scope }: { scope: NimiAppScope | null }) {
-  const { models, openModelDrawer } = useNimiShell();
+  const { models } = useNimiShell();
   const data = useMemo(() => scope && evaluationData(scope), [scope]);
   const [sets, setSets] = useState<EvalSet[]>([]);
   const [setId, chooseSet] = useState("");
   const [rows, setRows] = useState<EvalInput[]>([]);
   const [selectedFiles, selectFiles] = useState<string[]>([]);
-  const [selectedSlots, selectSlots] = useState<string[]>([]);
+  const [selectedSlots, selectSlots] = useState<string[]>(["main"]);
   const [activeSession, setActiveSession] = useState<EvalSession | null>(null);
   const [stack, setStack] = useState(Stack.HTML_TAILWIND);
   const [diff, setDiff] = useState(true);
@@ -62,9 +63,7 @@ export default function RunEvalsPage({ scope }: { scope: NimiAppScope | null }) 
 
   useEffect(() => {
     if (!models) return;
-    selectSlots(previous => previous.length
-      ? previous.filter(id => models.some(item => item.slotId === id))
-      : models.slice(0, 1).map(item => item.slotId));
+    selectSlots(previous => previous.filter(id => models.some(item => item.slotId === id)));
   }, [models]);
 
   useEffect(() => {
@@ -138,8 +137,13 @@ export default function RunEvalsPage({ scope }: { scope: NimiAppScope | null }) 
     }
   }
 
+  const selectedTasks = useMemo(
+    () => selectedEvalTasks(models, selectedSlots, rows, selectedFiles),
+    [models, selectedSlots, rows, selectedFiles],
+  );
   const run = useCallback(async (retry?: FailedTask[]) => {
-    if (!scope || !data || !selectedSet || controller.current) return;
+    const tasks = retry ?? selectedTasks;
+    if (!scope || !data || !selectedSet || controller.current || !tasks.length) return;
     const abort = new AbortController();
     const signal = AbortSignal.any([scope.signal, abort.signal]);
     controller.current = abort;
@@ -155,11 +159,6 @@ export default function RunEvalsPage({ scope }: { scope: NimiAppScope | null }) 
       if (session.setId !== selectedSet.id) throw new Error("Start a session for this set before running.");
       setActiveSession(session);
       const history = diff && !retry ? await data.results.list() : [];
-      const tasks: EvalTask[] =
-        retry ??
-        (models ?? [])
-          .filter((c) => selectedSlots.includes(c.slotId))
-          .flatMap((config) => rows.filter((r) => selectedFiles.includes(r.filename)).map((input) => ({ config, input })));
       const plan = planEvalTasks(tasks, session.session_id, stack, history);
       const batchId = crypto.randomUUID();
       for (const { config, input } of plan.pending) {
@@ -200,9 +199,9 @@ export default function RunEvalsPage({ scope }: { scope: NimiAppScope | null }) 
       controller.current = null;
       setRunning(false);
     }
-  }, [scope, data, selectedSet, diff, models, selectedSlots, rows, selectedFiles, stack, record, imageTools]);
+  }, [scope, data, selectedSet, diff, selectedTasks, stack, record, imageTools]);
 
-  const canRun = scope && selectedSet && !mismatched && selectedFiles.length && selectedSlots.length && !busy;
+  const canRun = scope && selectedSet && !mismatched && selectedTasks.length > 0 && !busy;
   return (
     <div className="min-h-full bg-zinc-950 text-zinc-100">
       <EvalNavigation />
@@ -301,9 +300,10 @@ export default function RunEvalsPage({ scope }: { scope: NimiAppScope | null }) 
         </fieldset>
         <fieldset className={panel} disabled={!scope || running || busy}>
           <legend>Models and output</legend>
-          {models?.length === 0 && (
-            <button type="button" className="underline" onClick={openModelDrawer}>Choose a code generation model</button>
-          )}
+          <div className="flex flex-wrap gap-3">
+            <ModelSettingsButton slotId="main">Choose a code model</ModelSettingsButton>
+            <ModelSettingsButton slotId="compare">Choose a comparison model</ModelSettingsButton>
+          </div>
           {models?.map((c) => (
             <label className="block" key={c.slotId}>
               <input
@@ -346,6 +346,7 @@ export default function RunEvalsPage({ scope }: { scope: NimiAppScope | null }) 
           <label className="block">
             <input type="checkbox" checked={imageTools} onChange={(e) => setImageTools(e.target.checked)} /> Allow configured image generation and editing tools
           </label>
+          {imageTools && <ModelSettingsButton slotId="image">Choose an image model</ModelSettingsButton>}
           <label className="block">
             <input type="checkbox" checked={record} onChange={(e) => setRecord(e.target.checked)} /> Save detailed model requests and tool activity in Agent Runs
           </label>

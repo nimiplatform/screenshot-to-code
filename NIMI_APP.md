@@ -2,7 +2,7 @@
 
 Turn a screenshot into a page you can try, inspect and revise. Start with a reference you own, such as a sketch for a card, form or landing page.
 
-1. Open the desktop editor from Nimi Home or connect to your PC from the Web. Use the Nimi button at the edge of the window to choose a code model that accepts images and streamed tool calls. Choose an image model for illustrations or a locator for extracting assets if needed.
+1. Open the desktop editor from Nimi Home or connect to your PC from the Web. In Nimi Center, choose a code model that accepts images and streamed tool calls. To add illustrations, choose an image model in Settings. To extract assets, choose a locator beside the extraction option after uploading a screenshot.
 2. In **New → Upload**, drop a PNG or JPEG, describe anything the image does not show, then choose **Generate Code**. The text and import tabs let you start from a description or existing markup instead.
 3. Try the preview at different sizes. Choose **Select & edit**, click a detail and ask for one specific change. Use **Versions** to compare revisions and **Code** to inspect the source before using it elsewhere.
 

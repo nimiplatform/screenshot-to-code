@@ -37,32 +37,34 @@ export function NimiShellProvider({ children }: { children: ReactNode }) {
     setModels(null);
     if (!scope || !shell) return;
     const slots = shell.bootstrap.aiSlots?.filter(slot => slot.capabilityContract === 'text.generate') ?? [];
-    let revision = 0;
-    const refresh = async () => {
-      const turn = ++revision;
-      const choices = await Promise.allSettled(slots.map(async ({ slotId, label }) => {
-        const snapshot = await scope.client.aiConfig.get({ slotId });
-        const text = snapshot.effectiveSelections.find(item => item.capabilityContract === 'text.generate');
-        if (text?.state !== 'ready') return null;
-        return generationModel(slotId, snapshot.revision, text, label);
-      }));
-      if (revision === turn && !scope.signal.aborted) {
-        setModels(choices.flatMap(result => result.status === 'fulfilled' && result.value ? [result.value] : []));
+    const revisions = new Map<string, number>();
+    const choices = new Map<string, GenerationModel | null>();
+    const refresh = async ({ slotId, label }: typeof slots[number]) => {
+      const turn = (revisions.get(slotId) ?? 0) + 1;
+      revisions.set(slotId, turn);
+      const snapshot = await scope.client.aiConfig.get({ slotId }).catch(() => null);
+      if (scope.signal.aborted || revisions.get(slotId) !== turn) return;
+      const text = snapshot?.effectiveSelections.find(item => item.capabilityContract === 'text.generate');
+      choices.set(slotId, snapshot && text?.state === 'ready'
+        ? generationModel(slotId, snapshot.revision, text, label) : null);
+      if (choices.size === slots.length) {
+        setModels(slots.flatMap(slot => choices.get(slot.slotId) ?? []));
       }
     };
-    void refresh();
+    slots.forEach(slot => void refresh(slot));
     const changed = (event: CustomEvent<{ slotId: string }>) => {
-      if (slots.some(slot => slot.slotId === event.detail.slotId)) void refresh();
+      const slot = slots.find(item => item.slotId === event.detail.slotId);
+      if (slot) void refresh(slot);
     };
     shell.addEventListener('nimi:slot-change', changed);
     return () => {
-      revision++;
+      revisions.clear();
       shell.removeEventListener('nimi:slot-change', changed);
     };
   }, [scope, shell]);
 
   return (
-    <NimiShellContext.Provider value={{ scope, viewKey, models, openModelDrawer: () => shell?.openModelDrawer('main') }}>
+    <NimiShellContext.Provider value={{ scope, viewKey, models, shell }}>
       {children}
     </NimiShellContext.Provider>
   );
