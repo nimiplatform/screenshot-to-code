@@ -1,4 +1,4 @@
-import { collectNimiTextStream, createNimiLocalAppTextModel } from '@nimiplatform/sdk/ai';
+import { collectNimiTextStream, createNimiLocalAppTextModel, type NimiAIConfigEffectiveSelection, type NimiAppAIConfigSelection } from '@nimiplatform/sdk/ai';
 import type { NimiMessage, NimiMessagePart, NimiRunEvent, NimiTextTurnItem } from '@nimiplatform/sdk/contracts';
 import type { NimiAppScope } from '@nimiplatform/app-shell';
 import { extractNimiErrorFields } from '@nimiplatform/sdk/types';
@@ -26,24 +26,29 @@ interface Callbacks {
   onJournalError: (message: string) => void;
 }
 
-export interface GenerationSlotTarget {
-  readonly slotId: string;
-  readonly revision?: string;
-  readonly label?: string;
+function modelSelection(
+  slotId: string,
+  revision: string,
+  route: NimiAIConfigEffectiveSelection,
+): NimiAppAIConfigSelection {
+  const { resource, localLoadoutRevision } = route;
+  return {
+    slotId,
+    ...(revision !== '0' && { expectedRevision: revision }),
+    ...(resource?.oneofKind === 'local' && localLoadoutRevision && {
+      expectedLocalLoadoutRef: resource.local.loadoutRef,
+      expectedLocalLoadoutRevision: localLoadoutRevision,
+    }),
+  };
 }
 
-async function isSlotCapabilityReady(
-  scope: NimiAppScope,
-  slotId: string,
-  capabilityContract: string,
-): Promise<boolean> {
+async function toolSelection(scope: NimiAppScope, slotId: string, capability: string) {
   try {
     const snapshot = await scope.client.aiConfig.get({ slotId });
-    return snapshot.effectiveSelections.some(
-      (selection) => selection.capabilityContract === capabilityContract && selection.state === 'ready',
-    );
+    const route = snapshot.effectiveSelections.find(item => item.capabilityContract === capability);
+    return route?.state === 'ready' ? modelSelection(slotId, snapshot.revision, route) : undefined;
   } catch {
-    return false;
+    return undefined;
   }
 }
 
@@ -52,17 +57,16 @@ export async function generateCode(
   cancel: AbortSignal,
   p: FullGenerationSettings,
   ui: Partial<Callbacks>,
-  target?: GenerationSlotTarget,
 ) {
   const signal = AbortSignal.any([scope.signal, cancel]);
   try {
-    const activeSlotId = target?.slotId ?? 'main';
-    const [selected, imageReady, locateReady] = await Promise.all([
+    const activeSlotId = p.primary.slotId;
+    const [selected, image, locate] = await Promise.all([
       scope.client.aiConfig.get({ slotId: activeSlotId }),
-      p.isImageGenerationEnabled ? isSlotCapabilityReady(scope, 'image', 'image.generate') : Promise.resolve(false),
-      p.isAssetExtractionEnabled !== false ? isSlotCapabilityReady(scope, 'locate', 'vision.locate') : Promise.resolve(false),
+      p.isImageGenerationEnabled ? toolSelection(scope, 'image', 'image.generate') : undefined,
+      p.isAssetExtractionEnabled !== false ? toolSelection(scope, 'locate', 'vision.locate') : undefined,
     ]);
-    if (target?.revision && selected.revision !== target.revision) {
+    if (selected.revision !== p.primary.revision) {
       throw new Error('The selected model configuration changed. Refresh and review it before running.');
     }
     signal.throwIfAborted();
@@ -97,7 +101,7 @@ export async function generateCode(
           }
           signal.throwIfAborted();
           const bytes = await body.arrayBuffer();
-          if (p.recordRuns && !target && !firstImageDigest && mime.startsWith('image/')) {
+          if (p.recordRuns && p.entryPoint === 'editor' && !firstImageDigest && mime.startsWith('image/')) {
             firstImageDigest = await inputDigest(bytes);
           }
           const artifact = await scope.client.ai.artifacts.uploadStream({ body: new Uint8Array(bytes), mimeType: mime, signal });
@@ -134,8 +138,8 @@ export async function generateCode(
     const label = resource?.oneofKind === 'local' ? resource.local.label
       : resource?.oneofKind === 'cloud' ? resource.cloud.target.label || resource.cloud.target.target.modelId
       : resource?.oneofKind === 'external' ? resource.external.target.displayName || resource.external.target.modelName : '';
-    const variants = [{ slotId: activeSlotId, revision: selected.revision, name: label || target?.label || activeSlotId }];
-    if (!target && p.generationType === 'create' && p.comparison) variants.push(p.comparison);
+    const variants = [{ slotId: activeSlotId, revision: selected.revision, name: label || p.primary.name }];
+    if (p.entryPoint === 'editor' && p.generationType === 'create' && p.comparison) variants.push(p.comparison);
     ui.onVariantCount?.(variants.length);
     ui.onVariantModels?.(variants.map(item => item.name));
 
@@ -154,27 +158,10 @@ export async function generateCode(
         if (route?.state !== 'ready') throw new Error('The selected code generation model is unavailable.');
         const resource = route.resource;
         if (resource) journal?.describe(name, resource.oneofKind === 'cloud' ? resource.cloud.connector.provider : resource.oneofKind);
-        const expectedRevision = /^[1-9][0-9]*$/u.test(revision) ? revision : undefined;
         const model = createNimiLocalAppTextModel(scope.client.ai, {
-          selection: {
-            slotId,
-            ...(expectedRevision ? { expectedRevision } : {}),
-            ...(resource?.oneofKind === 'local' && route.localLoadoutRevision ? {
-              expectedLocalLoadoutRef: resource.local.loadoutRef,
-              expectedLocalLoadoutRevision: route.localLoadoutRevision,
-            } : {}),
-          },
+          selection: modelSelection(slotId, revision, route),
         });
-        const tools = new PrototypeTools(
-          scope,
-          signal,
-          {
-            ...p,
-            isImageGenerationEnabled: p.isImageGenerationEnabled && imageReady,
-            isAssetExtractionEnabled: p.isAssetExtractionEnabled !== false && locateReady,
-          },
-          new Map(uploads),
-        );
+        const tools = new PrototypeTools(scope, signal, p, new Map(uploads), { image, locate });
         const thread = [...messages];
         for (let step = 0; step < 30; step++) {
           signal.throwIfAborted();
@@ -267,7 +254,7 @@ export async function generateCode(
       } finally {
         if (journal && !scope.signal.aborted) {
           const entry = journal.finish(signal.aborted ? 'cancelled' : error !== null ? 'failed' : 'completed', error, output);
-          entry.run.entry_point = target ? 'eval' : 'editor';
+          entry.run.entry_point = p.entryPoint;
           entry.run.slot_id = slotId;
           if (firstImageDigest) entry.run.input_image_sha256 = firstImageDigest;
           try {

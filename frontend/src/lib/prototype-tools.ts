@@ -1,5 +1,6 @@
 import type { NimiMessagePart, NimiTool, NimiToolCall, NimiJsonObject } from '@nimiplatform/sdk/contracts';
 import type { NimiAppScope } from '@nimiplatform/app-shell';
+import type { NimiAppAIConfigSelection } from '@nimiplatform/sdk/ai';
 import type { NimiLocalAppScenarioJobSpec } from '@nimiplatform/sdk/app';
 import { blobToBase64DataUrl } from '../components/recording/utils';
 import { takeScreenshot } from './takeScreenshot';
@@ -36,7 +37,7 @@ export class PrototypeTools {
     private signal:AbortSignal,
     private params:FullGenerationSettings,
     private uploads:Map<string,NimiMessagePart>,
-    private slots: { readonly image: string; readonly locate: string } = { image: 'image', locate: 'locate' },
+    private slots: { image?: NimiAppAIConfigSelection; locate?: NimiAppAIConfigSelection } = {},
   ) {
     this.file=params.fileState?.content??'';
     for(const url of uploads.keys()) if(url.startsWith('data:image/')) this.screenshots.push(this.save(url));
@@ -48,17 +49,17 @@ export class PrototypeTools {
       {start_index:{type:'integer'}}, ['start_index']));
     if(params.optionCodes?.length) this.definitions.push(tool('retrieve_option','Read a prior variant by its 1-based number.',{option_number:{type:'integer'}},['option_number']));
     if(this.screenshots.length) this.definitions.push(tool('save_assets','Return embeddable references for uploaded screenshots by their 1-based numbers.',{screenshots:{type:'array',items:{type:'integer'}}},['screenshots']));
-    if(params.isAssetExtractionEnabled!==false && this.screenshots.length) this.definitions.push(tool('extract_assets','Locate and crop a single element of a screenshot. Use the returned asset URL verbatim.',{screenshot:{type:'integer'},description:str},['screenshot','description']));
-    if(params.isImageGenerationEnabled) this.definitions.push(tool('generate_images','Generate illustrations; use returned asset URLs verbatim.',{prompts:{type:'array',items:str}},['prompts']),tool('edit_images','Edit one of this run’s asset URLs using the supplied instruction.',{asset:str,prompt:str},['asset','prompt']),tool('remove_backgrounds','Create a transparent PNG cutout of the main subject in each image using a foreground mask.',{assets:{type:'array',items:str}},['assets']));
+    if(this.slots.locate && this.screenshots.length) this.definitions.push(tool('extract_assets','Locate and crop a single element of a screenshot. Use the returned asset URL verbatim.',{screenshot:{type:'integer'},description:str},['screenshot','description']));
+    if(this.slots.image) this.definitions.push(tool('generate_images','Generate illustrations; use returned asset URLs verbatim.',{prompts:{type:'array',items:str}},['prompts']),tool('edit_images','Edit one of this run’s asset URLs using the supplied instruction.',{asset:str,prompt:str},['asset','prompt']),tool('remove_backgrounds','Create a transparent PNG cutout of the main subject in each image using a foreground mask.',{assets:{type:'array',items:str}},['assets']));
   }
   get document(){return this.wrote?this.file:'';}
   private save(url:string){const name=`s2c-asset://${crypto.randomUUID()}`; this.assets.set(name,url); return name;}
   resolveAssets(html:string){return html.replace(/s2c-asset:\/\/[\da-f-]+/gi,name=>{const value=this.assets.get(name);if(!value)throw new Error('Unknown prototype asset reference.');return value;});}
-  private async job(spec:NimiLocalAppScenarioJobSpec, slotId:string) {
+  private async job(spec:NimiLocalAppScenarioJobSpec, selection:NimiAppAIConfigSelection) {
     const jobs = this.scope.client.ai.scenarioJobs;
     this.signal.throwIfAborted();
     try {
-      const { job } = await jobs.submit(spec, { selection: { slotId } });
+      const { job } = await jobs.submit(spec, { selection });
       const stop = () => { void jobs.cancel(job.jobId, 'Cancelled by the editor').catch(() => {}); };
       this.signal.addEventListener('abort', stop, {once:true});
       try {
@@ -109,7 +110,7 @@ export class PrototypeTools {
     const result = await this.job({
       type:'image-generate', prompt, negativePrompt:'', size:'', aspectRatio:'', quality:'', style:'',
       ...(inputs ? { inputs } : {}),
-    }, this.slots.image);
+    }, this.slots.image!);
     const artifact = result.job.artifacts.find(a => a.mimeType.startsWith('image/'));
     if (!artifact) throw new Error('Image job completed without an image.');
     const body = artifact.bytes.length ? artifact : await this.scope.client.ai.artifacts.read(artifact.artifactId);
@@ -204,7 +205,7 @@ export class PrototypeTools {
         const input = this.uploads.get(source);
         if (input?.type !== 'artifact-ref' || !input.artifactId) throw new Error('No such screenshot.');
         const description = text(a.description);
-        const {visionLocate} = await this.job({type:'vision-locate',imageArtifactId:input.artifactId,query:description,geometry:'box'}, this.slots.locate);
+        const {visionLocate} = await this.job({type:'vision-locate',imageArtifactId:input.artifactId,query:description,geometry:'box'}, this.slots.locate!);
         if (!visionLocate || visionLocate.imageArtifactId !== input.artifactId || visionLocate.locations.length !== 1 || visionLocate.locations[0].type !== 'box') {
           throw new Error('No unique matching asset in screenshot.');
         }

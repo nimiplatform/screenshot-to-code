@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { getNimiShell, waitForNimiShell, type NimiShellElement } from '@nimiplatform/app-shell';
-import type { EvalModelSlot } from './run-evaluation';
+import type { GenerationModel } from '../types';
 import { NimiShellContext } from './nimi-shell-context';
 
 function editorState(shell: NimiShellElement | null) {
@@ -15,7 +15,7 @@ function editorState(shell: NimiShellElement | null) {
 export function NimiShellProvider({ children }: { children: ReactNode }) {
   const [shell, setShell] = useState<NimiShellElement | null>(() => getNimiShell());
   const [{ scope, viewKey }, setState] = useState(() => editorState(shell));
-  const [models, setModels] = useState<EvalModelSlot[] | null>(null);
+  const [models, setModels] = useState<GenerationModel[] | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();

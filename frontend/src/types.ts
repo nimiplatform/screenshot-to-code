@@ -81,8 +81,16 @@ export interface CodeGenerationParams {
   isAssetExtractionEnabled?: boolean;
 }
 
+export interface GenerationModel {
+  readonly slotId: string;
+  readonly revision: string;
+  readonly name: string;
+}
+
 export type FullGenerationSettings = CodeGenerationParams &
   Settings & {
     designSystem?: string | null;
-    comparison?: { slotId: string; revision: string; name: string };
+    entryPoint: 'editor' | 'eval';
+    primary: GenerationModel;
+    comparison?: GenerationModel;
   };

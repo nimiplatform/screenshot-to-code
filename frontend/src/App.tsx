@@ -92,6 +92,7 @@ function App({ scope }: { scope: NimiAppScope | null }) {
   useEffect(() => {
     if (!scope) return;
     const interrupted = () => {
+      setCompareRevision(null);
       generation.current?.abort();
     };
     scope.signal.addEventListener('abort', interrupted, { once:true });
@@ -212,9 +213,8 @@ function App({ scope }: { scope: NimiAppScope | null }) {
 
   // Functions
   const reset = () => {
-    // Stop any in-flight generation so late websocket events can't mutate
-    // state after the reset (e.g. flipping the app back to CODE_READY).
     cancelCodeGeneration();
+    setCompareRevision(null);
     setAppState(AppState.INITIAL);
     setUpdateInstruction("");
     setUpdateImages([]);
@@ -274,6 +274,7 @@ function App({ scope }: { scope: NimiAppScope | null }) {
     generationParentHash: string | null = head
   ) {
     if (!scope || scope.signal.aborted) { toast.error('Connect to your PC before generating code.'); return; }
+    if (!primary) { openModelDrawer(); return; }
     generation.current?.abort();
     const controller = new AbortController();
     generation.current = controller;
@@ -292,13 +293,14 @@ function App({ scope }: { scope: NimiAppScope | null }) {
     const updatedParams = {
       ...settings,
       ...requestParams,
+      primary,
+      entryPoint: 'editor' as const,
       designSystem: selectedDesignSystem?.content ?? null,
       ...(requestParams.generationType === 'create' && appState === AppState.INITIAL && comparison && compareRevision === comparison.revision
         ? { comparison } : {}),
 
     };
 
-    setCompareRevision(null);
     const initialVariantCount = 1;
     const baseCommitObject = {
       variants: Array(initialVariantCount)
@@ -576,9 +578,7 @@ function App({ scope }: { scope: NimiAppScope | null }) {
           images: inputMode === "image" ? media : [],
           videos: inputMode === "video" ? media : [],
         },
-        // Asset extraction operates on still screenshots. Video data uses the
-        // same transport shape for Gemini, so explicitly disable extraction
-        // instead of letting the agent try to crop a video payload.
+        // Asset extraction works on still screenshots.
         isAssetExtractionEnabled:
           inputMode === "image" && isAssetExtractionEnabled,
         variantHistory,

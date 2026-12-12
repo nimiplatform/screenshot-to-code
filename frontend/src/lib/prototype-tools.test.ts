@@ -6,6 +6,8 @@ import { Stack } from "./stacks";
 import { PrototypeTools } from "./prototype-tools";
 
 const settings: FullGenerationSettings = {
+  primary: { slotId: "main", revision: "1", name: "Code" },
+  entryPoint: "editor",
   isTermOfServiceAccepted: false,
   editorTheme: EditorTheme.COBALT,
   recordRuns: false,
@@ -28,7 +30,8 @@ test("an uncertain image job stops the variant before it can submit a second mod
       aiConfig: {
         get: async ({ slotId }: { slotId?: string } = {}) => {
           if (slotId === "image") {
-            return { record: { slotId: "image", revision: "1" }, revision: "1", effectiveSelections: [{ capabilityContract: "image.generate", state: "ready" }] };
+            return { record: { slotId: "image", revision: "1" }, revision: "1", effectiveSelections: [{ capabilityContract: "image.generate", state: "ready",
+              localLoadoutRevision: "9", resource: { oneofKind: "local", local: { loadoutRef: "art" } } }] };
           }
           if (slotId === "locate") {
             return { record: { slotId: "locate", revision: "1" }, revision: "1", effectiveSelections: [] };
@@ -58,7 +61,9 @@ test("an uncertain image job stops the variant before it can submit a second mod
   );
   expect(submit).toHaveBeenCalledTimes(1);
   expect(submit.mock.calls[0][0]).not.toHaveProperty("outputFormat");
-  expect(submit.mock.calls[0][1]).toEqual({ selection: { slotId: "image" } });
+  expect(submit.mock.calls[0][1]).toEqual({ selection: {
+    slotId: "image", expectedRevision: "1", expectedLocalLoadoutRef: "art", expectedLocalLoadoutRevision: "9",
+  } });
   expect(streamText).toHaveBeenCalledTimes(1);
   expect(onVariantError).toHaveBeenCalledWith(0, "Image submission timed out", false);
   expect(onCancel).toHaveBeenCalledWith("request_failed", expect.any(String));
@@ -131,6 +136,21 @@ describe("optional editor comparisons", () => {
     expect(ui.onSetCode).toHaveBeenCalledWith("<main>main</main>", 0);
     expect(ui.onSetCode).toHaveBeenCalledWith("<main>compare</main>", 1);
     expect(ui.onComplete).toHaveBeenCalledTimes(1);
+  });
+
+  test("a changed primary model stops before uploading references or running either version", async () => {
+    const { scope, uploads, ui } = setup();
+    const request = {
+      ...settings,
+      primary: { slotId: "main", revision: "8", name: "Earlier model" },
+      comparison,
+      inputMode: "image" as const,
+      prompt: { text: "", images: ["data:image/png;base64,AQ=="] },
+    };
+    await generateCode(scope, scope.signal, request, ui);
+    expect(uploads).not.toHaveBeenCalled();
+    expect(createNimiLocalAppTextModel).not.toHaveBeenCalled();
+    expect(ui.onCancel).toHaveBeenCalledWith("request_failed", expect.stringMatching(/changed/));
   });
 
   test("an outdated comparison never runs and cannot discard the first result", async () => {

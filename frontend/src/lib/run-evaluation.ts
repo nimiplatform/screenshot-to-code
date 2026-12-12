@@ -1,17 +1,11 @@
 import type { NimiAppScope } from "@nimiplatform/app-shell";
 import { generateCode } from "../generateCode";
-import { EditorTheme } from "../types";
+import { EditorTheme, type GenerationModel } from "../types";
 import type { Stack } from "./stacks";
 import type { evaluationData, EvalInput, EvalResult, EvalSession } from "./evaluations";
 
-export interface EvalModelSlot {
-  readonly slotId: string;
-  readonly revision: string;
-  readonly name: string;
-}
-
 export interface EvalTask {
-  config: EvalModelSlot;
+  config: GenerationModel;
   input: EvalInput;
 }
 
@@ -82,6 +76,8 @@ export async function runEvalTask(
       scope,
       signal,
       {
+        primary: config,
+        entryPoint: "eval",
         generationType: "create",
         inputMode: input.image_url ? "image" : "text",
         prompt: { text: input.brief ?? "", images: input.image_url ? [input.image_url] : [] },
@@ -104,7 +100,6 @@ export async function runEvalTask(
         onJournalSaved: (id) => { result.journalId = id; },
         onJournalError,
       },
-      { slotId: config.slotId, revision: config.revision, label: config.name },
     );
   }
   scope.signal.throwIfAborted();

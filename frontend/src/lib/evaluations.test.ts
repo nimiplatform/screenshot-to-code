@@ -1,13 +1,14 @@
 import type { NimiAppScope } from "@nimiplatform/app-shell";
 import { generateCode } from "../generateCode";
 import { commonOutputs, importEvalInputs, outputGroupKey, type EvalInput, type EvalResult } from "./evaluations";
-import { planEvalTasks, runEvalTask, type EvalModelSlot } from "./run-evaluation";
+import { planEvalTasks, runEvalTask } from "./run-evaluation";
+import type { GenerationModel } from "../types";
 import { Stack } from "./stacks";
 
 jest.mock("../generateCode", () => ({ generateCode: jest.fn() }));
 const generate = jest.mocked(generateCode);
 const stack = Stack.HTML_CSS;
-const config: EvalModelSlot = { slotId: "main", revision: "1", name: "Configured model" };
+const config: GenerationModel = { slotId: "main", revision: "1", name: "Configured model" };
 const input: EvalInput = {
   id: crypto.randomUUID(),
   filename: "library",
@@ -75,9 +76,10 @@ test("an explicit batch creates a durable attempt before invoking exactly the se
   const signal = new AbortController().signal;
   const scope = { signal } as NimiAppScope;
   const writes: EvalResult[] = [];
-  generate.mockImplementationOnce(async (_scope, _signal, p, ui, target) => {
+  generate.mockImplementationOnce(async (_scope, _signal, p, ui) => {
     expect(writes.map((r) => r.status)).toEqual(["unconfirmed"]);
-    expect(target).toEqual({ slotId: config.slotId, revision: config.revision, label: config.name });
+    expect(p.primary).toEqual(config);
+    expect(p.entryPoint).toBe("eval");
     expect(p.prompt).toEqual({ text: input.brief, images: [] });
     expect(p.recordRuns).toBe(false);
     ui.onVariantModels?.(["Exact model"]);
