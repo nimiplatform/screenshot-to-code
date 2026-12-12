@@ -33,6 +33,37 @@ describe("version navigation", () => {
     });
   });
 
+  it("keeps a successful option accessible after a separate retry and pins it when an edit depends on it", () => {
+    const store = useProjectStore.getState();
+    store.resetCommits();
+    const original = createGeneratingCommit();
+    original.variants = [
+      { code: "first draft", history: [], status: "complete" },
+      { code: "", history: [], status: "error" },
+    ];
+    original.selectedVariantIndex = 1;
+    store.addCommit(original);
+    store.addCommit({ ...createGeneratingCommit(), hash: "retry" });
+    store.setHead(original.hash);
+    useAppStore.setState({ inSelectAndEditMode: true, selectedElement });
+    store.updateSelectedVariantIndex(original.hash, 0);
+    expect(useAppStore.getState().selectedElement).toBeNull();
+    const previous = () => useProjectStore.getState().commits[original.hash];
+    expect(previous().variants[previous().selectedVariantIndex].code).toBe("first draft");
+
+    store.addCommit({
+      ...createGeneratingCommit(),
+      type: "ai_edit",
+      hash: "edited",
+      parentHash: original.hash,
+      inputs: { text: "Make the text larger", images: [] },
+    });
+    store.setHead(original.hash);
+    store.updateSelectedVariantIndex(original.hash, 1);
+    expect(previous().selectedVariantIndex).toBe(0);
+    store.resetCommits();
+  });
+
   it("exits select-and-edit and clears its target when the head changes", () => {
     useProjectStore.getState().setHead("previous");
 

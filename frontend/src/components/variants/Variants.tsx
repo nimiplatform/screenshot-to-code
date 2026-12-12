@@ -1,4 +1,4 @@
-import { useProjectStore } from "../../store/project-store";
+import { canSwitchVariants, useProjectStore } from "../../store/project-store";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useThrottle } from "../../hooks/useThrottle";
 import {
@@ -92,7 +92,7 @@ function Variants() {
     if (index === selectedVariantIndex || !head) return;
     updateSelectedVariantIndex(head, index);
   }, [head, selectedVariantIndex, updateSelectedVariantIndex]);
-  const canSwitch = variants.length > 1 && !commit?.isCommitted;
+  const canSwitch = !!commit && canSwitchVariants(commit, commits);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -118,7 +118,7 @@ function Variants() {
     return null;
   }
 
-  if (variants.length <= 1 || commit.isCommitted) {
+  if (!canSwitch) {
     return <div className="mt-2"></div>;
   }
 

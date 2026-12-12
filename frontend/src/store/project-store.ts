@@ -84,6 +84,14 @@ interface ProjectStore {
   resetExecutionConsoles: () => void;
 }
 
+// A retry creates a sibling. Only an edit that uses this version as its
+// source must pin the option it was based on.
+export function canSwitchVariants(commit: Commit, commits: ProjectStore["commits"]) {
+  return commit.variants.length > 1 && !Object.values(commits).some(
+    (child) => child.parentHash === commit.hash
+  );
+}
+
 export const useProjectStore = create<ProjectStore>((set, get) => ({
   // Inputs and their setters
   inputMode: "image",
@@ -269,15 +277,10 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
   updateSelectedVariantIndex: (hash: CommitHash, index: number) =>
     set((state) => {
       const commit = state.commits[hash];
-      // Don't update if the commit is already committed
-      if (commit.isCommitted) {
-        throw new Error(
-          "Attempted to update selected variant index of a committed commit"
-        );
+      if (commit.selectedVariantIndex === index || !canSwitchVariants(commit, state.commits)) {
+        return state;
       }
-
-      // Just update the selected variant index without canceling other variants
-      // This allows users to switch between variants even while they're still generating
+      if (state.head === hash) useAppStore.getState().disableInSelectAndEditMode();
       return {
         commits: {
           ...state.commits,

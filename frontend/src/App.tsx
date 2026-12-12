@@ -112,7 +112,7 @@ function App({ scope }: { scope: NimiAppScope | null }) {
   const compareSelected = Boolean(compareChoice && comparison && sameGenerationModel(compareChoice, comparison));
   const current = head ? commits[head] : undefined;
   const retry = scope && models && current ? retryTarget(current, models) : undefined;
-  const generationEnabled = Boolean(scope && primary && !isSettingsOpen);
+  const generationEnabled = Boolean(scope && primary && !isSettingsOpen && appState !== AppState.CODING);
   const chooseModel = scope && models && !primary && (
     <button type="button" className="my-3 text-sm underline" onClick={openModelDrawer}>
       {editorText('Choose a model to generate code', '选择模型后即可生成代码')}
@@ -258,7 +258,7 @@ function App({ scope }: { scope: NimiAppScope | null }) {
   ) {
     if (!scope || scope.signal.aborted) { toast.error('Connect to your PC before generating code.'); return; }
     if (!model) { openModelDrawer(); return; }
-    generation.current?.abort();
+    if (generation.current && !generation.current.signal.aborted) return;
     const controller = new AbortController();
     generation.current = controller;
     resetExecutionConsoles();

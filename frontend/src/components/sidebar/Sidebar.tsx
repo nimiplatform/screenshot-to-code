@@ -412,13 +412,7 @@ function Sidebar({
 
         {!isViewingOlderVersion && <AgentActivity />}
 
-        {/* Retry any AI-generated version. A completed older version can be
-            retried once no other request is running; the regenerated edit
-            branches from that version's original parent. */}
-        {canRegenerate &&
-          (appState === AppState.CODE_READY ||
-            (head === latestCommitHash &&
-              (isSelectedVariantComplete || isSelectedVariantError))) && (
+        {canRegenerate && appState === AppState.CODE_READY && (
           <div className="mb-3 flex items-center justify-end gap-2">
             {totalGenerationTime && (
               <span
@@ -440,14 +434,13 @@ function Sidebar({
           </div>
         )}
 
-        {/* Show cancel button when coding */}
-        {appState === AppState.CODING && !isSelectedVariantComplete && (
+        {appState === AppState.CODING && (
           <div className="flex w-full">
             <Button
               onClick={cancelCodeGeneration}
               className="w-full dark:text-white dark:bg-gray-700"
             >
-              Cancel All Generations
+              Stop generation
             </Button>
           </div>
         )}
@@ -459,7 +452,7 @@ function Sidebar({
           <div className="bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800 rounded-md p-3 mb-2">
             <div className="text-red-800 dark:text-red-200 text-sm">
               <div className="font-medium mb-1">
-                This option failed to generate because
+                This option failed
               </div>
               {selectedVariantErrorMessage && (
                 <div className="mb-2">
@@ -478,7 +471,7 @@ function Sidebar({
                   )}
                 </div>
               )}
-              {retry?.model && <div>Click Retry to run this version's request again.</div>}
+              {appState === AppState.CODING && <div>The other option is still running.</div>}
             </div>
           </div>
         )}
