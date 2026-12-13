@@ -1,8 +1,16 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { getNimiShell, waitForNimiShell, type NimiShellElement } from '@nimiplatform/app-shell';
 import type { GenerationModel } from '../types';
+import { editorLanguage } from './editor-language';
 import { generationModel } from './generation-model';
 import { NimiShellContext } from './nimi-shell-context';
+
+const chineseLabels: Record<string, string> = {
+  main: '代码生成',
+  compare: '代码对比',
+  image: '图像生成',
+  locate: '素材提取',
+};
 
 function editorState(shell: NimiShellElement | null) {
   const snapshot = shell?.snapshot;
@@ -35,8 +43,14 @@ export function NimiShellProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     setModels(null);
-    if (!scope || !shell) return;
-    const slots = shell.bootstrap.aiSlots?.filter(slot => slot.capabilityContract === 'text.generate') ?? [];
+    const declared = shell?.bootstrap.aiSlots;
+    if (!shell || !declared) return;
+    const localized = editorLanguage === 'zh'
+      ? declared.map(slot => ({ ...slot, label: chineseLabels[slot.slotId] ?? slot.label }))
+      : declared;
+    shell.setDeclaredSlots(localized);
+    if (!scope) return;
+    const slots = localized.filter(slot => slot.capabilityContract === 'text.generate');
     const revisions = new Map<string, number>();
     const choices = new Map<string, GenerationModel | null>();
     const refresh = async ({ slotId, label }: typeof slots[number]) => {
