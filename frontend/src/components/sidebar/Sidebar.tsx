@@ -187,7 +187,8 @@ function Sidebar({
   );
 
   const canRegenerate =
-    currentCommit?.type === "ai_create" || currentCommit?.type === "ai_edit";
+    (currentCommit?.type === "ai_create" || currentCommit?.type === "ai_edit") &&
+    Boolean(selectedVariant?.selection);
   const isViewingOlderVersion = head !== null && head !== latestCommitHash;
 
   // Compute version number for the current head

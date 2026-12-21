@@ -10,9 +10,10 @@ interface Props {
   code: string;
   setCode: React.Dispatch<React.SetStateAction<string>>;
   settings: Settings;
+  readOnly?: boolean;
 }
 
-function CodeTab({ code, setCode, settings }: Props) {
+function CodeTab({ code, setCode, settings, readOnly = false }: Props) {
   const copyCode = useCallback(() => {
     copy(code);
     toast.success("Copied to clipboard");
@@ -81,6 +82,7 @@ function CodeTab({ code, setCode, settings }: Props) {
         code={code}
         editorTheme={settings.editorTheme}
         onCodeChange={setCode}
+        readOnly={readOnly}
       />
     </div>
   );

@@ -14,20 +14,28 @@ const defaults:Prefs={ id:'editor', appTheme:AppTheme.SYSTEM, settings:{recordRu
 
 export function useEditorPreferences(scope:NimiAppScope|null) {
   const store=useMemo(()=>scope&&createAppRecordStore(scope.client.storage.assets,'preferences',v=>schema.parse(v)),[scope]);
-  const [prefs,show]=useState(defaults), live=useRef({current:defaults,ready:false});
+  const [prefs,show]=useState(defaults), live=useRef({current:defaults,ready:false,dirty:false});
   const queue=useRef(Promise.resolve());
   useEffect(()=>{
-    const state={current:live.current.current,ready:false};live.current=state;
+    const state={current:live.current.current,ready:false,dirty:false};live.current=state;
     let active=true;
     if(store && scope) void store.read('editor').then(value=>{
-      if(active && !scope.signal.aborted){state.current=value??defaults;state.ready=true;show(state.current);}
+      if(!active || scope.signal.aborted) return;
+      state.ready=true;
+      if(state.dirty){
+        const pending=state.current;
+        queue.current=queue.current.then(async()=>{if(state.ready && !scope.signal.aborted)await store.write(pending);}).catch(error=>{if(!scope.signal.aborted)toast.error(`Settings not saved: ${String(error)}`);});
+        return;
+      }
+      state.current=value??state.current;
+      show(state.current);
     },error=>{if(active&&!scope.signal.aborted)toast.error(`Could not load editor settings: ${String(error)}`);});
     return ()=>{active=false;state.ready=false;};
   },[store,scope]);
   const change=useCallback((update:(v:Prefs)=>Prefs)=>{
     const state=live.current;
-    if(!scope || scope.signal.aborted || !store || !state.ready){toast.error('Connect and wait for saved settings before changing them.');return;}
-    const next=update(state.current);state.current=next;show(next);
+    const next=update(state.current);state.current=next;state.dirty=true;show(next);
+    if(!scope || scope.signal.aborted || !store || !state.ready) return;
     queue.current=queue.current.then(async()=>{if(state.ready && !scope.signal.aborted)await store.write(next);}).catch(error=>{if(!scope.signal.aborted)toast.error(`Settings not saved: ${String(error)}`);});
   },[store,scope]);
   const setSettings=useCallback((update:SetStateAction<Settings>)=>change(p=>({...p,settings:typeof update==='function'?update(p.settings):update})),[change]);

@@ -9,6 +9,8 @@ import { prepareVideoUpload } from '../../recording/prepare-upload';
 import { blobToBase64DataUrl } from '../../recording/utils';
 import { DesignSystemSelectorProps } from "../../settings/DesignSystemSelector";
 import { Stack } from "../../../lib/stacks";
+import { BUILT_IN_EXAMPLE } from "../../../lib/example-project";
+import { Button } from "../../ui/button";
 import ScreenshotToCodeControls from "../ScreenshotToCodeControls";
 
 function fileToDataURL(file: File): Promise<string> {
@@ -53,12 +55,13 @@ interface Props {
     textPrompt?: string,
     isAssetExtractionEnabled?: boolean
   ) => void;
+  onOpenExample: () => void;
   stack: Stack;
   setStack: (stack: Stack) => void;
   designSystem: DesignSystemSelectorProps;
 }
 
-function UploadTab({ doCreate, stack, setStack, designSystem }: Props) {
+function UploadTab({ doCreate, onOpenExample, stack, setStack, designSystem }: Props) {
   const [files, setFiles] = useState<FileWithPreview[]>([]);
   const [uploadedDataUrls, setUploadedDataUrls] = useState<string[]>([]);
   const [uploadedInputMode, setUploadedInputMode] = useState<
@@ -505,6 +508,38 @@ function UploadTab({ doCreate, stack, setStack, designSystem }: Props) {
             designSystem={designSystem}
           />
         </div>
+      )}
+
+      {!hasUploadedFile && screenRecorderState === ScreenRecorderState.INITIAL && (
+        <section className="w-full rounded-xl border border-gray-200 bg-white p-4 shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
+            <img
+              src={BUILT_IN_EXAMPLE.screenshotDataUrl}
+              alt={editorText(BUILT_IN_EXAMPLE.title.en, BUILT_IN_EXAMPLE.title.zh)}
+              className="h-24 w-full shrink-0 rounded-lg border border-gray-200 bg-gray-50 object-cover dark:border-zinc-700 sm:w-40"
+            />
+            <div className="min-w-0 flex-1 space-y-1">
+              <p className="text-xs font-medium uppercase tracking-wide text-gray-400 dark:text-zinc-500">
+                {editorText("Sample workspace", "内置示例")}
+              </p>
+              <h3 className="text-sm font-semibold text-gray-900 dark:text-zinc-100">
+                {editorText(BUILT_IN_EXAMPLE.title.en, BUILT_IN_EXAMPLE.title.zh)}
+              </h3>
+              <p className="text-xs text-gray-500 dark:text-zinc-400">
+                {editorText(BUILT_IN_EXAMPLE.description.en, BUILT_IN_EXAMPLE.description.zh)}
+              </p>
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={onOpenExample}
+              data-testid="try-example"
+              className="shrink-0"
+            >
+              {editorText("Try example", "体验示例")}
+            </Button>
+          </div>
+        </section>
       )}
     </div>
   );

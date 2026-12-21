@@ -14,6 +14,7 @@ locales:
     display_name: Screenshot to Code 截图转代码
     summary: 从参考图生成页面，查看 HTML 源码，再点选预览里的具体元素，告诉模型你想改哪里。
 surface_tone: auto
+access_mode: guest-preview
 app_access:
   - runtime.consume
 ai_slots:

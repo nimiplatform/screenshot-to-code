@@ -30,6 +30,7 @@ interface ProjectStore {
   addCommit: (commit: Commit) => void;
   removeCommit: (hash: CommitHash) => void;
   interruptGeneration: (hash: CommitHash, status: "error" | "cancelled", message: string) => void;
+  rollbackInterruptedGeneration: (failedHash: CommitHash, fallbackHash: CommitHash) => void;
   resetCommits: () => void;
 
   appendCommitCode: (
@@ -43,6 +44,7 @@ interface ProjectStore {
     thinking: string
   ) => void;
   setCommitCode: (hash: CommitHash, numVariant: number, code: string) => void;
+  editCommitCode: (hash: CommitHash, numVariant: number, code: string) => void;
   appendVariantHistoryMessage: (
     hash: CommitHash,
     numVariant: number,
@@ -90,6 +92,25 @@ export function canSwitchVariants(commit: Commit, commits: ProjectStore["commits
   return commit.variants.length > 1 && !Object.values(commits).some(
     (child) => child.parentHash === commit.hash
   );
+}
+
+export function hasCompletedVariant(commit: Commit | undefined): boolean {
+  return Boolean(commit?.variants.some((variant) => variant.status === "complete" && variant.code.trim().length > 0));
+}
+
+export function findPreviousWorkingCommit(
+  commits: ProjectStore["commits"],
+  failedHash: CommitHash,
+  previousHead: CommitHash | null
+): CommitHash | null {
+  if (previousHead && previousHead !== failedHash && hasCompletedVariant(commits[previousHead])) {
+    return previousHead;
+  }
+  const failed = commits[failedHash];
+  if (failed?.parentHash && failed.parentHash !== failedHash && hasCompletedVariant(commits[failed.parentHash])) {
+    return failed.parentHash;
+  }
+  return null;
 }
 
 export const useProjectStore = create<ProjectStore>((set, get) => ({
@@ -173,6 +194,15 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
     });
     return { commits: { ...state.commits, [hash]: { ...commit, variants } } };
   }),
+  rollbackInterruptedGeneration: (failedHash, fallbackHash) => {
+    const state = get();
+    if (!state.commits[fallbackHash]) return;
+    useAppStore.getState().disableInSelectAndEditMode();
+    set((current) => ({
+      head: fallbackHash,
+      latestCommitHash: current.latestCommitHash === failedHash ? fallbackHash : current.latestCommitHash,
+    }));
+  },
   resetCommits: () => set({ commits: {}, latestCommitHash: null }),
 
   appendCommitCode: (hash: CommitHash, numVariant: number, code: string) =>
@@ -246,6 +276,34 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
             variants: commit.variants.map((variant, index) =>
               index === numVariant ? { ...variant, code } : variant
             ),
+          },
+        },
+      };
+    }),
+  editCommitCode: (hash: CommitHash, numVariant: number, code: string) =>
+    set((state) => {
+      const commit = state.commits[hash];
+      if (!commit || !commit.variants[numVariant]) {
+        return state;
+      }
+      if (commit.variants[numVariant].code === code) {
+        return state;
+      }
+      return {
+        commits: {
+          ...state.commits,
+          [hash]: {
+            ...commit,
+            variants: commit.variants.map((variant, index) => {
+              if (index !== numVariant) return variant;
+              const history = variant.history || [];
+              const lastIndex = history.length - 1;
+              const updatedHistory =
+                lastIndex >= 0 && history[lastIndex].role === "assistant"
+                  ? history.map((msg, i) => (i === lastIndex ? { ...msg, text: code } : msg))
+                  : history;
+              return { ...variant, code, history: updatedHistory };
+            }),
           },
         },
       };

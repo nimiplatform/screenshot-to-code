@@ -32,7 +32,7 @@ interface Props {
 
 function PreviewPane({ settings, onOpenVersions }: Props) {
   const { appState } = useAppStore();
-  const { inputMode, head, commits, setHead } = useProjectStore();
+  const { inputMode, head, commits, setHead, editCommitCode } = useProjectStore();
   const [activeTab, setActiveTab] = useState("desktop");
   const [desktopScale, setDesktopScale] = useState(1);
   const [desktopViewMode, setDesktopViewMode] = useState<"fit" | "actual">("fit");
@@ -247,8 +247,15 @@ function PreviewPane({ settings, onOpenVersions }: Props) {
         <TabsContent value="code" className="flex-1 min-h-0 mt-0 overflow-auto">
           <CodeTab
             code={previewCode}
-            setCode={() => {}}
+            setCode={(next) => {
+              if (!head || appState === AppState.CODING || !isSelectedVariantComplete) return;
+              const commit = commits[head];
+              if (!commit) return;
+              const updated = typeof next === "function" ? next(previewCode) : next;
+              editCommitCode(head, commit.selectedVariantIndex, updated);
+            }}
             settings={settings}
+            readOnly={appState === AppState.CODING || !isSelectedVariantComplete}
           />
         </TabsContent>
       </Tabs>

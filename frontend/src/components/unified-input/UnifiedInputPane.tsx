@@ -19,6 +19,7 @@ interface Props {
   ) => void;
   doCreateFromText: (text: string) => void;
   importFromCode: (code: string, stack: Stack) => void;
+  onOpenExample: () => void;
   settings: Settings;
   setSettings: React.Dispatch<React.SetStateAction<Settings>>;
   designSystems: DesignSystem[];
@@ -33,6 +34,7 @@ function UnifiedInputPane({
   doCreate,
   doCreateFromText,
   importFromCode,
+  onOpenExample,
   settings,
   setSettings,
   designSystems,
@@ -109,6 +111,7 @@ function UnifiedInputPane({
         <TabsContent value="upload" className="mt-0">
           <UploadTab
             doCreate={doCreate}
+            onOpenExample={onOpenExample}
             stack={settings.generatedCodeConfig}
             setStack={setStack}
             designSystem={designSystemSelectorProps}

@@ -14,14 +14,16 @@ import { html } from "@codemirror/lang-html";
 import { EditorTheme } from "@/types";
 
 const theme = new Compartment();
+const editable = new Compartment();
 
 interface Props {
   code: string;
   editorTheme: EditorTheme;
   onCodeChange: (code: string) => void;
+  readOnly?: boolean;
 }
 
-function CodeMirror({ code, editorTheme, onCodeChange }: Props) {
+function CodeMirror({ code, editorTheme, onCodeChange, readOnly = false }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const onChange = useRef(onCodeChange);
@@ -43,6 +45,7 @@ function CodeMirror({ code, editorTheme, onCodeChange }: Props) {
           bracketMatching(),
           html(),
           theme.of([]),
+          editable.of([]),
           EditorView.lineWrapping,
           EditorView.updateListener.of((update: ViewUpdate) => {
             if (update.docChanged && !update.transactions.some(tr => tr.annotation(Transaction.remote))) {
@@ -63,6 +66,15 @@ function CodeMirror({ code, editorTheme, onCodeChange }: Props) {
   useEffect(() => {
     view.current?.dispatch({ effects: theme.reconfigure(editorTheme === EditorTheme.ESPRESSO ? espresso : cobalt) });
   }, [editorTheme]);
+
+  useEffect(() => {
+    view.current?.dispatch({
+      effects: editable.reconfigure([
+        EditorState.readOnly.of(readOnly),
+        EditorView.editable.of(!readOnly),
+      ]),
+    });
+  }, [readOnly]);
 
   useEffect(() => {
     if (view.current && view.current.state.doc.toString() !== code) {

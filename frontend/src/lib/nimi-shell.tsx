@@ -4,6 +4,12 @@ import type { GenerationModel } from '../types';
 import { editorLanguage } from './editor-language';
 import { generationModel } from './generation-model';
 import { NimiShellContext } from './nimi-shell-context';
+import {
+  applyShellRevoked,
+  applyShellScopeChange,
+  applyShellStateChange,
+  initialShellSessionState,
+} from './nimi-shell-state';
 
 const chineseLabels: Record<string, string> = {
   main: '代码生成',
@@ -12,18 +18,11 @@ const chineseLabels: Record<string, string> = {
   locate: '素材提取',
 };
 
-function editorState(shell: NimiShellElement | null) {
-  const snapshot = shell?.snapshot;
-  if (!snapshot || snapshot.identity.status !== 'signed-in' || snapshot.pendingRevocation) {
-    return { scope: null, viewKey: null };
-  }
-  const scope = snapshot.runtime.status === 'connected' ? snapshot.runtime.scope : null;
-  return { scope, viewKey: snapshot.webView?.viewKey ?? scope?.viewKey ?? null };
-}
-
 export function NimiShellProvider({ children }: { children: ReactNode }) {
   const [shell, setShell] = useState<NimiShellElement | null>(() => getNimiShell());
-  const [{ scope, viewKey }, setState] = useState(() => editorState(shell));
+  const [{ scope, viewKey, workspaceEpoch }, setState] = useState(() =>
+    initialShellSessionState(shell?.snapshot),
+  );
   const [models, setModels] = useState<GenerationModel[] | null>(null);
 
   useEffect(() => {
@@ -32,11 +31,28 @@ export function NimiShellProvider({ children }: { children: ReactNode }) {
     void waitForNimiShell({ signal }).then((host) => {
       if (signal.aborted) return;
       setShell(host);
-      const sync = () => setState(editorState(host));
-      host.addEventListener('nimi:state-change', sync, { signal });
-      host.addEventListener('nimi:scope-change', sync, { signal });
-      host.addEventListener('nimi:revoked', sync, { signal });
-      sync();
+      host.addEventListener(
+        'nimi:scope-change',
+        (event) => {
+          setState((prev) => applyShellScopeChange(prev, event.detail, host.snapshot));
+        },
+        { signal },
+      );
+      host.addEventListener(
+        'nimi:state-change',
+        (event) => {
+          setState((prev) => applyShellStateChange(prev, event.detail.snapshot));
+        },
+        { signal },
+      );
+      host.addEventListener(
+        'nimi:revoked',
+        () => {
+          setState((prev) => applyShellRevoked(prev));
+        },
+        { signal },
+      );
+      setState((prev) => applyShellStateChange(prev, host.snapshot));
     }, () => {});
     return () => controller.abort();
   }, []);
@@ -78,7 +94,7 @@ export function NimiShellProvider({ children }: { children: ReactNode }) {
   }, [scope, shell]);
 
   return (
-    <NimiShellContext.Provider value={{ scope, viewKey, models, shell }}>
+    <NimiShellContext.Provider value={{ scope, viewKey, workspaceEpoch, models, shell }}>
       {children}
     </NimiShellContext.Provider>
   );

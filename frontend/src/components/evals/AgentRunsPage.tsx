@@ -123,9 +123,14 @@ function AgentRunsPage({scope}:{scope:NimiAppScope|null}) {
   const generationGroups = useMemo(() => groupByGeneration(runs), [runs]);
 
   const fetchRuns = useCallback(async (): Promise<AgentRunSummary[]> => {
+    if (!scope || !store) {
+      setRuns([]);
+      setTotalSizeBytes(0);
+      setIsLoadingList(false);
+      return [];
+    }
     setIsLoadingList(true);
     try {
-      if (!scope || !store) throw new Error('Connect to read run history.');
       const records = await store.list(); scope.signal.throwIfAborted();
       const summaries = records.map(record => record.run);
       setRuns(summaries);
@@ -134,7 +139,7 @@ function AgentRunsPage({scope}:{scope:NimiAppScope|null}) {
       return summaries;
     } catch (error) {
       console.error("Error fetching agent runs", error);
-      toast.error("Failed to load agent runs.");
+      if (!scope.signal.aborted) toast.error("Failed to load agent runs.");
       return [];
     } finally {
       setIsLoadingList(false);
@@ -254,7 +259,12 @@ function AgentRunsPage({scope}:{scope:NimiAppScope|null}) {
                     generationGroups.length === 1 ? "" : "s"
                   } · ${runs.length} run${runs.length === 1 ? "" : "s"}`}
             </div>
-            {!isLoadingList && runs.length === 0 && (
+            {!isLoadingList && !scope && (
+              <p className="px-2 py-4 text-sm text-zinc-400">
+                Connect to your PC to view recorded agent runs.
+              </p>
+            )}
+            {!isLoadingList && scope && runs.length === 0 && (
               <p className="px-2 py-4 text-sm text-zinc-400">
                 No recorded runs yet. Enable run diagnostics in Settings or Run Evals before generating.
               </p>

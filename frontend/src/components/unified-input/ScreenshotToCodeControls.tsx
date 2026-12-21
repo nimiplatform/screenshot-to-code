@@ -1,5 +1,6 @@
 import { editorText } from '../../lib/editor-language';
 import { useGenerationAccess } from '../../hooks/useGenerationAccess';
+import { useNimiShell } from '../../lib/nimi-shell-context';
 import { useState } from "react";
 import {
   LuChevronDown,
@@ -79,6 +80,7 @@ export default function ScreenshotToCodeControls({
   actionTestId = "upload-generate",
 }: Props) {
   const canGenerate = useGenerationAccess();
+  const { scope } = useNimiShell();
   const [instructionsOpen, setInstructionsOpen] = useState(false);
   const hasInstructions = textPrompt.trim().length > 0;
 
@@ -167,7 +169,7 @@ export default function ScreenshotToCodeControls({
               enabled={isAssetExtractionEnabled}
               onChange={onAssetExtractionChange}
             />
-            {isAssetExtractionEnabled && (
+            {isAssetExtractionEnabled && scope && (
               <ModelSettingsButton slotId="locate" className="mb-3 ml-14 text-sm underline">
                 {editorText("Choose a model to locate assets", "选择素材定位模型")}
               </ModelSettingsButton>

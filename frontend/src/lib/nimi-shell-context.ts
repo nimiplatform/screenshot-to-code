@@ -5,6 +5,7 @@ import type { GenerationModel } from '../types';
 export interface NimiShellContextValue {
   readonly scope: NimiAppScope | null;
   readonly viewKey: string | null;
+  readonly workspaceEpoch: number;
   readonly models: readonly GenerationModel[] | null;
   readonly shell: Pick<NimiShellElement, 'openCenter'> | null;
 }

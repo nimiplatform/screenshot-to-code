@@ -1,11 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { generateCode } from "./generateCode";
 import { AppState, AppTheme, type GenerationModel } from "./types";
-import { sameGenerationModel } from "./lib/generation-model";
+import { generationModel, sameGenerationModel } from "./lib/generation-model";
 import { NEW_DESIGN_SYSTEM_CONTENT } from "./lib/design-systems";
-import type { NimiAppScope } from '@nimiplatform/app-shell';
+import { BUILT_IN_EXAMPLE } from "./lib/example-project";
+import {
+  isNimiConnectionRequiredResult,
+  requireNimiRuntime,
+  type NimiAppScope,
+} from '@nimiplatform/app-shell';
 import { useNimiShell } from './lib/nimi-shell-context';
-import ModelSettingsButton from './components/ModelSettingsButton';
 import { useEditorPreferences } from './hooks/useEditorPreferences';
 
 import toast from "react-hot-toast";
@@ -26,7 +30,7 @@ import {
 } from "./lib/prompt-history";
 // import TipLink from "./components/messages/TipLink";
 import { useAppStore } from "./store/app-store";
-import { useProjectStore } from "./store/project-store";
+import { findPreviousWorkingCommit, useProjectStore } from "./store/project-store";
 import { useDesignSystems } from "./hooks/useDesignSystems";
 import {
   buildSelectedElementInstruction,
@@ -59,11 +63,13 @@ function App({ scope }: { scope: NimiAppScope | null }) {
     commits,
     addCommit,
     interruptGeneration,
+    rollbackInterruptedGeneration,
     setHead,
     appendCommitCode,
     setCommitCode,
     resetCommits,
     resetHead,
+    updateSelectedVariantIndex,
     updateVariantStatus,
     setVariantModels,
     appendVariantHistoryMessage,
@@ -113,12 +119,7 @@ function App({ scope }: { scope: NimiAppScope | null }) {
   const compareSelected = Boolean(compareChoice && comparison && sameGenerationModel(compareChoice, comparison));
   const current = head ? commits[head] : undefined;
   const retry = scope && models && current ? retryTarget(current, models) : undefined;
-  const generationEnabled = Boolean(scope && primary && !isSettingsOpen && appState !== AppState.CODING);
-  const chooseModel = scope && models && !primary && (
-    <ModelSettingsButton slotId="main" className="my-3 text-sm underline">
-      {editorText('Choose a model to generate code', '选择模型后即可生成代码')}
-    </ModelSettingsButton>
-  );
+  const generationEnabled = !isSettingsOpen && appState !== AppState.CODING;
   const [mobilePane, setMobilePane] = useState<"preview" | "chat">("preview");
   const [isDesignSystemsModalOpen, setIsDesignSystemsModalOpen] =
     useState(false);
@@ -139,12 +140,26 @@ function App({ scope }: { scope: NimiAppScope | null }) {
     [setSettings]
   );
 
-  const openDesignSystemsManager = useCallback((focusedId?: string | null) => {
+  const openDesignSystemsManager = useCallback(async (focusedId?: string | null) => {
+    if (!scope || scope.signal.aborted) {
+      const gate = await requireNimiRuntime({
+        feature: editorText('Shared design systems', '共享设计系统'),
+        action: 'storage',
+      });
+      if (!gate.ok) return;
+    }
     setDesignSystemsModalInitialId(focusedId ?? null);
     setIsDesignSystemsModalOpen(true);
-  }, []);
+  }, [scope]);
 
   const handleAddNewDesignSystem = useCallback(async () => {
+    if (!scope || scope.signal.aborted) {
+      const gate = await requireNimiRuntime({
+        feature: editorText('Shared design systems', '共享设计系统'),
+        action: 'storage',
+      });
+      if (!gate.ok) return;
+    }
     try {
       const isFirst = designSystems.length === 0;
       const created = await createDesignSystem({
@@ -154,7 +169,7 @@ function App({ scope }: { scope: NimiAppScope | null }) {
       if (isFirst) {
         setSelectedDesignSystemId(created.id);
       }
-      openDesignSystemsManager(created.id);
+      void openDesignSystemsManager(created.id);
     } catch (error) {
       console.error("Failed to create design system", error);
       toast.error("Could not create design system.");
@@ -163,6 +178,7 @@ function App({ scope }: { scope: NimiAppScope | null }) {
     createDesignSystem,
     designSystems.length,
     openDesignSystemsManager,
+    scope,
     setSelectedDesignSystemId,
   ]);
   // Indicate coding state using the browser tab's favicon and title
@@ -237,16 +253,59 @@ function App({ scope }: { scope: NimiAppScope | null }) {
     setReferenceImages([]);
   };
 
-  function connectedForGeneration() {
-    if (scope && !scope.signal.aborted) return generationEnabled;
-    shell?.openCenter({ section: 'account' });
-    toast.error('Reconnect to your PC to generate. Your current draft has not been sent.');
-    return false;
+  async function requireGenerationReady(
+    feature: string,
+    slotId: 'main' | 'compare' = 'main',
+  ): Promise<{ scope: NimiAppScope; model: GenerationModel } | null> {
+    if (!generationEnabled) return null;
+    const gate = await requireNimiRuntime({ feature, action: 'ai', slotId });
+    if (!gate.ok) {
+      if (!isNimiConnectionRequiredResult(gate) || !gate.prompted) {
+        toast.error(
+          editorText(
+            'Connect to your PC and choose a code model in Nimi Center to generate. Your current draft has not been sent.',
+            '请在 Nimi Center 连接你的电脑并选择代码生成模型。当前内容已保留。',
+          ),
+        );
+      }
+      return null;
+    }
+    const activeScope = gate.scope;
+    const cached = models?.find((item) => item.slotId === slotId);
+    if (cached) {
+      return { scope: activeScope, model: cached };
+    }
+    const snapshot = await activeScope.client.aiConfig.get({ slotId }).catch(() => null);
+    if (activeScope.signal.aborted) return null;
+    const route = snapshot?.effectiveSelections.find(
+      (item) => item.capabilityContract === 'text.generate',
+    );
+    if (snapshot && route?.state === 'ready') {
+      const fallbackLabel = slotId === 'compare'
+        ? editorText('Comparison model', '代码对比')
+        : editorText('Code Generation', '代码生成');
+      return {
+        scope: activeScope,
+        model: generationModel(slotId, snapshot.revision, route, fallbackLabel),
+      };
+    }
+    shell?.openCenter({ section: 'models', slotId, prompt: { feature, action: 'ai', slotId } });
+    return null;
   }
-  const regenerate = () => {
-    if (!retry?.model || !current) return;
-    if (current.type === "ai_edit") regenerateUpdate(current, retry.model);
-    if (current.type === "ai_create") doGenerateCode(buildCreateRetry(current, inputMode), retry.model);
+
+  const regenerate = async () => {
+    if (!current) return;
+    if (!scope || scope.signal.aborted) {
+      await requireNimiRuntime({
+        feature: editorText('Retry generation', '重新生成'),
+        action: 'ai',
+        slotId: 'main',
+      });
+      return;
+    }
+    if (!retry?.model) return;
+    if (current.type === "ai_edit") regenerateUpdate(scope, current, retry.model);
+    if (current.type === "ai_create") doGenerateCode(scope, buildCreateRetry(current, inputMode), retry.model);
   };
 
   // Used when the user cancels the code generation
@@ -255,13 +314,15 @@ function App({ scope }: { scope: NimiAppScope | null }) {
   };
 
   function doGenerateCode(
+    activeScope: NimiAppScope,
     params: GenerationRequest,
     model: GenerationModel | undefined,
     generationParentHash: string | null = head
   ) {
-    if (!scope || scope.signal.aborted) { shell?.openCenter({ section: 'account' }); return; }
+    if (!activeScope || activeScope.signal.aborted) { shell?.openCenter({ section: 'account' }); return; }
     if (!model) { shell?.openCenter({ section: 'models', slotId: 'main' }); return; }
     if (generation.current && !generation.current.signal.aborted) return;
+    const previousHead = useProjectStore.getState().head;
     const controller = new AbortController();
     generation.current = controller;
     resetExecutionConsoles();
@@ -361,24 +422,36 @@ function App({ scope }: { scope: NimiAppScope | null }) {
       if (generation.current !== controller) return;
       generation.current = null;
       interruptGeneration(commit.hash, status, message);
-      const latest = useProjectStore.getState().commits[commit.hash];
+      const storeState = useProjectStore.getState();
+      const latest = storeState.commits[commit.hash];
       if (!latest) return;
-      if (commit.type === "ai_edit" && commit.parentHash && !latest.variants.some(v => v.status === "complete")) {
-        // Keep the failed version in History and the edit draft on its original page.
-        setHead(commit.parentHash);
-        if (status === "error") toast.error(latest.variants.find(v => v.errorMessage)?.errorMessage ?? message);
+      if (!latest.variants.some((v) => v.status === "complete")) {
+        const fallbackHash = findPreviousWorkingCommit(
+          storeState.commits,
+          commit.hash,
+          previousHead
+        );
+        if (fallbackHash) {
+          // Keep the failed attempt in History while preserving the previous working version and draft.
+          rollbackInterruptedGeneration(commit.hash, fallbackHash);
+          if (status === "error") {
+            toast.error(latest.variants.find((v) => v.errorMessage)?.errorMessage ?? message);
+          } else {
+            toast(message);
+          }
+        }
       }
       setAppState(AppState.CODE_READY);
     };
 
     controller.signal.addEventListener("abort", () => {
-      const disconnected = scope.signal.aborted;
+      const disconnected = activeScope.signal.aborted;
       finishInterruptedRequest(disconnected ? "error" : "cancelled", disconnected
         ? "Connection ended. Reconnect and choose Retry to send this request again."
         : "Generation cancelled. Your input is available to retry.");
     }, { once: true });
 
-    void generateCode(scope, controller.signal, updatedParams, {
+    void generateCode(activeScope, controller.signal, updatedParams, {
       onJournalError: message => toast.error(`Run history not saved: ${message}`),
       onChange: (token, variantIndex) => {
         appendCommitCode(commit.hash, variantIndex, token);
@@ -497,22 +570,30 @@ function App({ scope }: { scope: NimiAppScope | null }) {
         if (generation.current !== controller) return;
         // Same guard as onCancel: a generation finishing after its project
         // was reset must not pull the app back into the editor.
-        if (!useProjectStore.getState().commits[commit.hash]) return;
+        const latest = useProjectStore.getState().commits[commit.hash];
+        if (!latest) return;
         generation.current = null;
         finishInFlightEvents("complete");
+        if (latest.variants[latest.selectedVariantIndex]?.status !== "complete") {
+          const completedIndex = latest.variants.findIndex((variant) => variant.status === "complete");
+          if (completedIndex >= 0) updateSelectedVariantIndex(commit.hash, completedIndex);
+        }
         setAppState(AppState.CODE_READY);
       },
     });
   }
 
   // Initial version creation
-  function doCreate(
+  async function doCreate(
     referenceImages: string[],
     inputMode: "image" | "video",
     textPrompt: string = "",
     isAssetExtractionEnabled = true
   ) {
-    if (!connectedForGeneration()) return;
+    const ready = await requireGenerationReady(
+      editorText("Generate code from screenshot", "根据截图生成代码")
+    );
+    if (!ready) return;
     reset();
 
     // Set the input states
@@ -546,7 +627,7 @@ function App({ scope }: { scope: NimiAppScope | null }) {
       const variantHistory = [
         buildUserHistoryMessage(textPrompt, imageAssetIds, videoAssetIds),
       ];
-      doGenerateCode({
+      doGenerateCode(ready.scope, {
         generationType: "create",
         inputMode,
         prompt: {
@@ -559,26 +640,29 @@ function App({ scope }: { scope: NimiAppScope | null }) {
         isAssetExtractionEnabled:
           inputMode === "image" && isAssetExtractionEnabled,
         variantHistory,
-      }, primary);
+      }, ready.model);
     }
   }
 
-  function doCreateFromText(text: string) {
-    if (!connectedForGeneration()) return;
+  async function doCreateFromText(text: string) {
+    const ready = await requireGenerationReady(
+      editorText("Generate code from description", "根据文字描述生成代码")
+    );
+    if (!ready) return;
     // Reset any existing state
     reset();
 
     setInputMode("text");
     setInitialPrompt(text);
-    doGenerateCode({
+    doGenerateCode(ready.scope, {
       generationType: "create",
       inputMode: "text",
       prompt: { text, images: [], videos: [] },
       variantHistory: [buildUserHistoryMessage(text)],
-    }, primary);
+    }, ready.model);
   }
 
-  function regenerateUpdate(commit: AiEditCommit, model: GenerationModel) {
+  function regenerateUpdate(activeScope: NimiAppScope, commit: AiEditCommit, model: GenerationModel) {
     const parentHash = commit.parentHash;
     const parentCommit = parentHash ? commits[parentHash] : null;
     if (!parentHash || !parentCommit) {
@@ -602,6 +686,7 @@ function App({ scope }: { scope: NimiAppScope | null }) {
     );
 
     doGenerateCode(
+      activeScope,
       buildUpdateGenerationRequest({
         inputMode,
         prompt: commit.inputs,
@@ -616,7 +701,6 @@ function App({ scope }: { scope: NimiAppScope | null }) {
 
   // Subsequent updates
   async function doUpdate(updateInstruction: string) {
-    if (!connectedForGeneration()) return;
     if (updateInstruction.trim() === "") {
       toast.error("Please include some instructions for AI on what to update.");
       return;
@@ -634,6 +718,11 @@ function App({ scope }: { scope: NimiAppScope | null }) {
       toast.error("The selected version could not be found.");
       return;
     }
+
+    const ready = await requireGenerationReady(
+      editorText("Edit page with AI", "使用 AI 修改页面")
+    );
+    if (!ready) return;
 
     let modifiedUpdateInstruction = updateInstruction;
     let selectedElementHtml: string | undefined;
@@ -660,6 +749,7 @@ function App({ scope }: { scope: NimiAppScope | null }) {
     );
 
     doGenerateCode(
+      ready.scope,
       buildUpdateGenerationRequest({
         inputMode,
         prompt: {
@@ -673,7 +763,7 @@ function App({ scope }: { scope: NimiAppScope | null }) {
         imageAssetIds: updateImageAssetIds,
         getAssetsById,
       }),
-      primary
+      ready.model
     );
   }
 
@@ -682,6 +772,50 @@ function App({ scope }: { scope: NimiAppScope | null }) {
       ...prev,
       generatedCodeConfig: stack,
     }));
+  }
+
+  function openExample() {
+    reset();
+    setStack(BUILT_IN_EXAMPLE.stack);
+    setInputMode("image");
+    setReferenceImages([BUILT_IN_EXAMPLE.screenshotDataUrl]);
+    const promptText = editorText(
+      BUILT_IN_EXAMPLE.prompt.en,
+      BUILT_IN_EXAMPLE.prompt.zh
+    );
+    const imageAssetIds = registerAssetIds(
+      "image",
+      [BUILT_IN_EXAMPLE.screenshotDataUrl],
+      getAssetsById,
+      upsertPromptAssets,
+      nanoid
+    );
+    const commit = createCommit({
+      type: "ai_create",
+      parentHash: null,
+      inputs: {
+        text: promptText,
+        images: [BUILT_IN_EXAMPLE.screenshotDataUrl],
+        videos: [],
+        extractAssets: false,
+      },
+      variants: [
+        {
+          code: BUILT_IN_EXAMPLE.html,
+          status: "complete",
+          history: [
+            buildUserHistoryMessage(promptText, imageAssetIds),
+            buildAssistantHistoryMessage(BUILT_IN_EXAMPLE.html),
+          ],
+        },
+      ],
+    });
+    addCommit(commit);
+    setHead(commit.hash);
+    setAppState(AppState.CODE_READY);
+    setIsHistoryOpen(false);
+    setIsSettingsOpen(false);
+    setMobilePane("preview");
   }
 
   function importFromCode(code: string, stack: Stack) {
@@ -851,7 +985,6 @@ function App({ scope }: { scope: NimiAppScope | null }) {
               : "lg:pl-16"
         } ${isCodingOrReady && !isSettingsOpen && mobilePane === "chat" ? "hidden lg:flex" : ""}`}
       >
-        {!isSettingsOpen && isCodingOrReady && chooseModel}
         {isSettingsOpen && (
           <SettingsTab
             settings={settings}
@@ -866,19 +999,14 @@ function App({ scope }: { scope: NimiAppScope | null }) {
                 doCreate={doCreate}
                 doCreateFromText={doCreateFromText}
                 importFromCode={importFromCode}
+                onOpenExample={openExample}
                 settings={settings}
                 setSettings={setSettings}
                 designSystems={designSystems}
                 onAddNewDesignSystem={handleAddNewDesignSystem}
-                onManageDesignSystems={() => openDesignSystemsManager()}
+                onManageDesignSystems={() => void openDesignSystemsManager()}
               >
-                {chooseModel}
-                {generationEnabled && !comparison && (
-                  <ModelSettingsButton slotId="compare" className="mb-2 text-sm underline">
-                    {editorText('Choose a comparison model', '选择对比模型')}
-                  </ModelSettingsButton>
-                )}
-                {comparison && generationEnabled && (
+                {scope && comparison && generationEnabled && (
                   <label className="mb-3 flex items-start gap-2 text-sm">
                     <input type="checkbox" className="mt-1"
                       checked={compareSelected}
