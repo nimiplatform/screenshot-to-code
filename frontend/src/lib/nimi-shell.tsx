@@ -5,8 +5,6 @@ import { editorLanguage } from './editor-language';
 import { generationModel } from './generation-model';
 import { NimiShellContext } from './nimi-shell-context';
 import {
-  applyShellRevoked,
-  applyShellScopeChange,
   applyShellStateChange,
   initialShellSessionState,
 } from './nimi-shell-state';
@@ -19,7 +17,10 @@ const chineseLabels: Record<string, string> = {
 };
 
 export function NimiShellProvider({ children }: { children: ReactNode }) {
-  const [shell, setShell] = useState<NimiShellElement | null>(() => getNimiShell());
+  const [shell, setShell] = useState<NimiShellElement | null>(() => {
+    const host = getNimiShell();
+    return host?.ready ? host : null;
+  });
   const [{ scope, viewKey, workspaceEpoch }, setState] = useState(() =>
     initialShellSessionState(shell?.snapshot),
   );
@@ -31,28 +32,14 @@ export function NimiShellProvider({ children }: { children: ReactNode }) {
     void waitForNimiShell({ signal }).then((host) => {
       if (signal.aborted) return;
       setShell(host);
-      host.addEventListener(
-        'nimi:scope-change',
-        (event) => {
-          setState((prev) => applyShellScopeChange(prev, event.detail, host.snapshot));
-        },
-        { signal },
-      );
-      host.addEventListener(
-        'nimi:state-change',
-        (event) => {
-          setState((prev) => applyShellStateChange(prev, event.detail.snapshot));
-        },
-        { signal },
-      );
-      host.addEventListener(
-        'nimi:revoked',
-        () => {
-          setState((prev) => applyShellRevoked(prev));
-        },
-        { signal },
-      );
-      setState((prev) => applyShellStateChange(prev, host.snapshot));
+      const sync = () => {
+        const snapshot = host.snapshot;
+        setState((prev) => applyShellStateChange(prev, snapshot));
+      };
+      host.addEventListener('nimi:scope-change', sync, { signal });
+      host.addEventListener('nimi:state-change', sync, { signal });
+      host.addEventListener('nimi:revoked', sync, { signal });
+      sync();
     }, () => {});
     return () => controller.abort();
   }, []);
