@@ -34,6 +34,7 @@ function PreviewPane({ settings, onOpenVersions }: Props) {
   const { appState } = useAppStore();
   const { inputMode, head, commits, setHead, editCommitCode } = useProjectStore();
   const [activeTab, setActiveTab] = useState("desktop");
+  const [previewRevision, setPreviewRevision] = useState(0);
   const [desktopScale, setDesktopScale] = useState(1);
   const [desktopViewMode, setDesktopViewMode] = useState<"fit" | "actual">("fit");
 
@@ -202,16 +203,7 @@ function PreviewPane({ settings, onOpenVersions }: Props) {
               </Button>
             )}
             <Button
-              onClick={() => {
-                const iframes = document.querySelectorAll("iframe");
-                iframes.forEach((iframe) => {
-                  if (iframe.srcdoc) {
-                    const content = iframe.srcdoc;
-                    iframe.srcdoc = "";
-                    iframe.srcdoc = content;
-                  }
-                });
-              }}
+              onClick={() => setPreviewRevision(value => value + 1)}
               variant="ghost"
               size="icon"
               title="Refresh Preview"
@@ -226,6 +218,7 @@ function PreviewPane({ settings, onOpenVersions }: Props) {
             <ImageScanningPreview imageUrl={sourceImage} />
           ) : (
             <PreviewComponent
+              key={previewRevision}
               code={previewCode}
               device="desktop"
               onScaleChange={setDesktopScale}
@@ -238,6 +231,7 @@ function PreviewPane({ settings, onOpenVersions }: Props) {
             <ImageScanningPreview imageUrl={sourceImage} />
           ) : (
             <PreviewComponent
+              key={previewRevision}
               code={previewCode}
               device="mobile"
               viewMode="actual"

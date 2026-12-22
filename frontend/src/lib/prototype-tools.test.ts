@@ -23,6 +23,7 @@ const settings: FullGenerationSettings = {
   prompt: { text: "Show a vase", images: [] },
 };
 
+jest.mock("@nimiplatform/app-shell", () => ({ getNimiShell: jest.fn() }));
 jest.mock("@nimiplatform/sdk/types", () => ({ extractNimiErrorFields: () => ({}) }));
 jest.mock("@nimiplatform/sdk/ai", () => ({ collectNimiTextStream: jest.fn(), createNimiLocalAppTextModel: jest.fn() }));
 

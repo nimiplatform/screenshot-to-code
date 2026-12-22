@@ -1,6 +1,8 @@
+import { previewEditor } from './preview-frame';
 import { createContext, destroyContext, domToBlob } from "modern-screenshot";
 
 // This script runs inside the opaque-origin prototype frame.
+const editor = previewEditor();
 window.addEventListener("load", async () => {
   try {
     await document.fonts.ready;
@@ -22,11 +24,11 @@ window.addEventListener("load", async () => {
     try {
       const image = await domToBlob(context);
       if (failedImage) throw new Error("A referenced image could not be captured.");
-      parent.postMessage({ type: "prototype-screenshot", image }, "*");
+      editor.postMessage({ type: "prototype-screenshot", image }, "*");
     } finally {
       destroyContext(context);
     }
   } catch (error) {
-    parent.postMessage({ type: "prototype-screenshot", error: String(error) }, "*");
+    editor.postMessage({ type: "prototype-screenshot", error: String(error) }, "*");
   }
 }, { once: true });

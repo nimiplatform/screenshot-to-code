@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useEffect, useRef } from 'react';
+import { getNimiShell } from '@nimiplatform/app-shell';
 import useThrottle from '../../hooks/useThrottle';
 import { useAppStore } from '../../store/app-store';
-import { normalizeBabelCdn } from '../../lib/babelCdn';
+import { connectPreview } from './preview-frame';
 
 declare const __PREVIEW_INSPECTOR__: string;
 export const DESKTOP_VIEWPORT_WIDTH = 1366;
@@ -10,26 +11,37 @@ export default function PreviewComponent({ code, device, onScaleChange, viewMode
   const frame = useRef<HTMLIFrameElement>(null);
   const wrapper = useRef<HTMLDivElement>(null);
   const source = useThrottle(code, 200);
-  const srcDoc = useMemo(() => {
-    const sourceHtml = normalizeBabelCdn(source);
-    const doctype = /^\s*<!doctype\s+html\s*>/i.exec(sourceHtml)?.[0] ?? '';
-    return doctype + '<script>' + __PREVIEW_INSPECTOR__ + '</script>' + sourceHtml.slice(doctype.length);
-  }, [source]);
+  const sandboxUrl = getNimiShell()?.bootstrap.previewSandboxUrl;
+  const preview = useRef<ReturnType<typeof connectPreview> | null>(null);
   const { inSelectAndEditMode, selectedElement, setSelectedElement } = useAppStore();
-  const sendMode = useCallback(() => frame.current?.contentWindow?.postMessage({type:'selection-mode', enabled:inSelectAndEditMode, hasSelection:!!selectedElement}, '*'), [inSelectAndEditMode, selectedElement]);
-  useEffect(sendMode, [sendMode]);
+
   useEffect(() => {
-    const receive = (e: MessageEvent) => {
-      if (e.source !== frame.current?.contentWindow || e.origin !== 'null' || !useAppStore.getState().inSelectAndEditMode) return;
-      const data = e.data;
+    const connection = connectPreview(frame.current!, sandboxUrl, __PREVIEW_INSPECTOR__, ({ data }) => {
+      const state = useAppStore.getState();
+      if (data?.type === 'inspector-ready') {
+        connection.post({ type: 'selection-mode', enabled: state.inSelectAndEditMode, hasSelection: !!state.selectedElement });
+        return;
+      }
+      if (!state.inSelectAndEditMode) return;
       if (data?.type === 'exit-selection') useAppStore.getState().disableInSelectAndEditMode();
       if (data?.type === 'selected-element' && typeof data.tagName === 'string' && /^[a-z][a-z\d-]{0,80}$/i.test(data.tagName) && typeof data.outerHTML === 'string' && data.outerHTML.length <= 12000 && typeof data.context === 'string' && data.context.length <= 4096) {
         setSelectedElement({tagName:data.tagName, outerHTML:data.outerHTML, context:data.context});
       }
+    });
+    preview.current = connection;
+    return () => {
+      connection.dispose();
+      preview.current = null;
+      setSelectedElement(null);
     };
-    window.addEventListener('message', receive);
-    return () => { window.removeEventListener('message', receive); setSelectedElement(null); };
-  }, [setSelectedElement]);
+  }, [sandboxUrl, setSelectedElement]);
+  useEffect(() => {
+    setSelectedElement(null);
+    preview.current?.update(source);
+  }, [source, sandboxUrl, setSelectedElement]);
+  useEffect(() => {
+    preview.current?.post({ type: 'selection-mode', enabled: inSelectAndEditMode, hasSelection: !!selectedElement });
+  }, [inSelectAndEditMode, selectedElement]);
   useEffect(() => {
     const box = wrapper.current!, iframe = frame.current!;
     const resize = () => {
@@ -43,6 +55,6 @@ export default function PreviewComponent({ code, device, onScaleChange, viewMode
   }, [device, viewMode, onScaleChange]);
   return <div className={`flex-1 min-h-0 relative ${device === 'mobile' ? 'flex justify-center overflow-hidden bg-gray-100 dark:bg-gray-900' : viewMode === 'fit' ? 'overflow-hidden' : 'overflow-auto'}`}>
     <div ref={wrapper} className={`w-full h-full ${device === 'mobile' ? 'flex justify-center' : ''}`}>
-      <iframe id={`preview-${device}`} ref={frame} title="Preview" sandbox="allow-scripts allow-forms" className="border-0" srcDoc={srcDoc} onLoad={() => { setSelectedElement(null); sendMode(); }} />
+      <iframe id={`preview-${device}`} ref={frame} title="Preview" sandbox="allow-scripts allow-forms" className="border-0" />
     </div></div>;
 }
