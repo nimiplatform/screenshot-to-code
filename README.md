@@ -1,3 +1,9 @@
+> **Independent Nimi adaptation** of [abi/screenshot-to-code](https://github.com/abi/screenshot-to-code)
+>
+> Nimi maintains this unofficial fork. No upstream endorsement is implied. [Report issues with this version to Nimi](https://github.com/nimiplatform/screenshot-to-code/issues).
+>
+> Upstream maintainers are welcome to take over the integration. We honor requests to remove it even when the license allows continued use. [Adaptation policy](https://github.com/nimiplatform/nimi/blob/main/OPEN_SOURCE_ADAPTATIONS.md) · [ecosystem@nimi.ai](mailto:ecosystem@nimi.ai)
+
 # Screenshot to Code for Nimi
 
 The `nimi` branch uses the upstream editor. See the [English introduction](NIMI_APP.md) or [中文介绍](NIMI_APP.zh-CN.md). Abi Raja’s [MIT license](LICENSE) and the Electron scaffold’s [notice](licenses/nimi-app-template.txt) apply.
@@ -123,7 +129,7 @@ The app will be up and running at http://localhost:5173. Note that you can't dev
 - **How can I configure an OpenAI proxy?** If you're not able to access the OpenAI API directly, for example because of country restrictions, you can try a VPN or configure the OpenAI base URL to use a proxy. Set `OPENAI_BASE_URL` in `backend/.env` or directly in the UI in the settings dialog. Make sure the URL has `v1` in the path, for example: `https://xxx.xxxxx.xxx/v1`.
 - **How can I update the backend host that my frontend connects to?** Configure `VITE_HTTP_BACKEND_URL` and `VITE_WS_BACKEND_URL` in `frontend/.env.local`. For example, set `VITE_HTTP_BACKEND_URL=http://124.10.20.1:7001`.
 - **Seeing UTF-8 errors when running the backend?** On Windows, open the `.env` file with Notepad++, then go to Encoding and select UTF-8.
-- **How can I provide feedback?** For feedback, feature requests, and bug reports, open an issue or ping me on [Twitter](https://twitter.com/_abi_).
+- **How can I provide feedback?** [Report Nimi edition issues](https://github.com/nimiplatform/screenshot-to-code/issues). For the original app, send feedback, feature requests, and bug reports through an issue or ping me on [Twitter](https://twitter.com/_abi_).
 
 ## 📚 Examples
 
